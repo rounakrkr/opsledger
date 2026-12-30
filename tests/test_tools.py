@@ -57,7 +57,7 @@ def test_active_intent_blocks_cross_order_hijack_and_stale_previous_order(seeded
     assert hijack["error"] == "UNAUTHORIZED_MUTATION_TARGET"
 
     # Turn 3: Switching to nonexistent ORD-9999 ALSO invalidates any pending proposal immediately
-    i3 = sync_conversation_intent(seeded_db, "Check ORD-1005 changed my mind", trace_id="tr_3")
+    i3 = sync_conversation_intent(seeded_db, "Stage refund for ORD-1005 changed my mind", trace_id="tr_3")
     d3 = ToolDispatcher(seeded_db, settings=settings, chaos_mode=False, intent_state=i3, trace_id="tr_3")
     p3 = d3.execute("refund_executor", {"order_id": "ORD-1005", "reason": "CHANGE_OF_MIND"}, seq=2)["proposal"]["id"]
 

@@ -64,7 +64,8 @@ def test_stale_worker_a_resuming_after_recovery_worker_b_succeeded(seeded_db: Pa
         dec = evaluate_order(conn, "ORD-1001", "CHANGE_OF_MIND", as_of=settings.app_today)
     finally:
         conn.close()
-    prop = create_proposal(seeded_db, dec, chaos_mode=False, intent_version=0, settings=settings, trace_id="tr_sw_0")
+    intent = sync_conversation_intent(seeded_db, f"Refund {dec.order_id}", trace_id="tr_setup")
+    prop = create_proposal(seeded_db, dec, chaos_mode=False, intent_version=intent["intent_version"], settings=settings, trace_id="tr_sw_0")
 
     def _stall_and_let_worker_b_recover(_worker_a_token: str) -> None:
         # Simulate Worker A stalling past lease expiry -> Worker B reclaims and succeeds!
@@ -117,7 +118,8 @@ def test_standalone_escalation_idempotency_and_one_pending_per_session_index(see
         dec1 = evaluate_order(conn, "ORD-1001", "CHANGE_OF_MIND", as_of=settings.app_today)
     finally:
         conn.close()
-    create_proposal(seeded_db, dec1, chaos_mode=False, intent_version=0, settings=settings, trace_id="tr_p1")
+    intent = sync_conversation_intent(seeded_db, f"Refund {dec1.order_id}", trace_id="tr_setup")
+    create_proposal(seeded_db, dec1, chaos_mode=False, intent_version=intent["intent_version"], settings=settings, trace_id="tr_p1")
 
     with pytest.raises(sqlite3.IntegrityError):
         with transaction(seeded_db, immediate=True) as conn:

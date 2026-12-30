@@ -13,10 +13,12 @@ from app.execution import (
     create_proposal,
     reject_proposal,
 )
+from app.tools import sync_conversation_intent
 from app.policy import evaluate_order
 
 
 def _stage(db: Path, settings: Settings, order_id: str, reason: str, chaos_mode: bool = False):
+    sync_conversation_intent(db, f"Refund {order_id}", trace_id="tr_stage")
     conn = open_connection(db)
     try:
         dec = evaluate_order(conn, order_id, reason, as_of=settings.app_today)

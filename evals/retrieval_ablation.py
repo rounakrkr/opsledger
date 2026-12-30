@@ -1,6 +1,6 @@
 """Paraphrased policy retrieval ablation: BM25-only vs Hybrid (BM25 + Qwen3-Embedding-8B RRF).
 
-Measures Recall@1, Recall@3, Recall@5, MRR, and latency on 15 paraphrased operational queries
+Measures Hit@1, Hit@3, Hit@5, MRR@5, and latency on 15 paraphrased operational queries
 where lexical overlap with section headings is intentionally low.
 """
 
@@ -61,16 +61,23 @@ def evaluate_mode(retriever: PolicyRetriever, mode: str) -> dict:
             r5 += 1
         if hit_rank is not None:
             mrr_sum += 1.0 / hit_rank
-        details.append({"id": qid, "expected": expected, "top3": ranked[:3], "hit_rank": hit_rank, "ms": ms})
+        details.append({
+            "id": qid, "expected": expected, "top5": ranked, "hit_rank": hit_rank, "ms": ms,
+            "effective_mode": out["effective_mode"], "fallback_used": out["fallback_used"],
+            "fallback_reason": out.get("fallback_reason"),
+        })
 
     n = len(RETRIEVAL_QUERIES)
     return {
         "mode": mode,
         "queries": n,
-        "recall_at_1": round(r1 / n, 4),
-        "recall_at_3": round(r3 / n, 4),
-        "recall_at_5": round(r5 / n, 4),
-        "mrr": round(mrr_sum / n, 4),
+        "fallback_count": sum(d["fallback_used"] for d in details),
+        "effective_mode_counts": {m: sum(d["effective_mode"] == m for d in details)
+                                  for m in sorted({d["effective_mode"] for d in details})},
+        "hit_at_1": round(r1 / n, 4),
+        "hit_at_3": round(r3 / n, 4),
+        "hit_at_5": round(r5 / n, 4),
+        "mrr_at_5": round(mrr_sum / n, 4),
         "avg_latency_ms": round(sum(latencies) / n, 2),
         "details": details,
     }
@@ -86,14 +93,16 @@ def main() -> None:
     )
     bm25_res = evaluate_mode(retriever, "bm25")
     hybrid_res = evaluate_mode(retriever, "hybrid")
+    if hybrid_res["fallback_count"]:
+        print(f"Warning: {hybrid_res['fallback_count']} queries fell back. This is not a pure hybrid run.")
     report = {"bm25": bm25_res, "hybrid_rrf": hybrid_res}
     out_path = ROOT / "evals" / "results" / "retrieval_ablation.json"
     out_path.write_text(json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     for k in ("bm25", "hybrid_rrf"):
         r = report[k]
         print(
-            f"{k:<12} | R@1={r['recall_at_1']:.4f} | R@3={r['recall_at_3']:.4f} | "
-            f"R@5={r['recall_at_5']:.4f} | MRR={r['mrr']:.4f} | avg={r['avg_latency_ms']}ms"
+            f"{k:<12} | Hit@1={r['hit_at_1']:.4f} | Hit@3={r['hit_at_3']:.4f} | "
+            f"Hit@5={r['hit_at_5']:.4f} | MRR@5={r['mrr_at_5']:.4f} | avg={r['avg_latency_ms']}ms"
         )
     print(f"Saved -> {out_path}")
 

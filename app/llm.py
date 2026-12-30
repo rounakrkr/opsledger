@@ -7,7 +7,7 @@ import json
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional, Protocol
+from typing import Any, Callable, Optional, Protocol
 
 import httpx
 
@@ -47,6 +47,7 @@ class OpenAICompatibleLLMClient:
         *,
         model_override: Optional[str] = None,
         max_retries: int = 3,
+        reserve_call: Optional[Callable[[], None]] = None,
     ) -> None:
         self.base_url = settings.llm_base_url.rstrip("/")
         self.api_key = settings.llm_api_key
@@ -54,6 +55,7 @@ class OpenAICompatibleLLMClient:
         self.temperature = settings.llm_temperature
         self.max_tokens = settings.llm_max_tokens
         self.timeout = settings.llm_timeout_seconds
+        self.reserve_call = reserve_call
         self.max_retries = max_retries
 
     async def complete(
@@ -86,6 +88,8 @@ class OpenAICompatibleLLMClient:
             t0 = time.perf_counter()
             try:
                 async with httpx.AsyncClient(timeout=self.timeout) as client:
+                    if self.reserve_call:
+                        self.reserve_call()
                     resp = await client.post(url, headers=headers, json=payload)
                 ms = int((time.perf_counter() - t0) * 1000)
                 if resp.status_code == 200:

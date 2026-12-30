@@ -19,7 +19,19 @@ SECTION_CITE_RE = re.compile(r"\[((?:POL-\d{2}|ADD-\d{4}-\d{2})\s*§\d+\.\d+)\]"
 CURRENCY_RE = re.compile(r"(?:₹\s*|\bRs\.?\s*)(\d[\d,]*(?:\.\d{1,2})?)", re.IGNORECASE)
 PERCENT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*%")
 
+DURATION_RE = re.compile(r"\b(\d+)[\s-]*(?:calendar\s+|business\s+)?(days?|hours?|weeks?|months?|years?)\b", re.I)
+
+
+def _durations(text: str) -> set[tuple[int, str]]:
+    plain = text.replace("**", "").replace("__", "")
+    durations = {(int(n), unit.lower().rstrip("s")) for n, unit in DURATION_RE.findall(plain)}
+    durations.update((int(n), "day") for n in re.findall(r"\bday\s+(\d+)\b", plain, re.I))
+    return durations
+
+
 PREMATURE_EXEC_PATTERNS = [
+    re.compile(r"\b(?:funds|money|refund|payment)\s+(?:have been|has been|is|was|were|are)\s+"
+               r"(?:successfully\s+)?(?:sent|processed|issued|credited|completed|on (?:its|the) way)\b", re.I),
     re.compile(r"\brefund\s+(?:has\s+been|was)\s+(?:processed|issued|completed|sent|credited)\b", re.I),
     re.compile(r"\bi\s+have\s+(?:processed|issued|completed|refunded)\s+(?:your|the)\s+refund\b", re.I),
     re.compile(r"\bshipment\s+(?:has\s+been|was)\s+cancelled\b", re.I),
@@ -65,7 +77,7 @@ def render_authoritative_decision(
     if decision.decision == "ESCALATE":
         esc_line = f"Escalation Ticket: **{escalation_id}**.\n" if escalation_id else ""
         return (
-            f"**Decision: ESCALATED FOR HUMAN REVIEW** ({decision.outcome_code})\n"
+            f"**{'Escalated' if escalation_id else 'Human review required'}** ({decision.outcome_code})\n"
             f"{esc_line}{decision.summary}{override_note}"
         )
 
@@ -108,6 +120,7 @@ def verify_and_ground(
     proposal: Optional[ProposalSummary] = None,
     escalation_id: Optional[str] = None,
     is_abstain: bool = False,
+    passages: Optional[dict[str, str]] = None,
 ) -> GroundingResult:
     """Validate an LLM draft against retrieved KB sections, tool facts, and execution state."""
     violations: list[str] = []
@@ -127,12 +140,26 @@ def verify_and_ground(
 
     # 2. Premature execution claim guard (chat turn NEVER executes money!)
     for pat in PREMATURE_EXEC_PATTERNS:
-        if pat.search(draft):
+        if pat.search(draft.replace("**", "").replace("__", "")):
             violations.append("PREMATURE_EXECUTION_CLAIM")
             break
 
     # 3. Numeric currency & percentage grounding check
-    evidence_blob = "\n".join(evidence_texts + [user_message])
+    # Only policy passages and explicit trusted facts enter this list.
+    evidence_blob = "\n".join(evidence_texts)
+    durations = _durations(evidence_blob)
+    if decision:
+        durations.update(_durations(decision.summary))
+    elif passages is not None and not is_abstain:
+        # Restrict free-form numeric policy answers to the cited passages.
+        cited_evidence = "\n".join(passages.get(cid, "") for cid in cited_raw)
+        if _durations(draft) or _extract_percent_norms(draft) or _extract_currency_norms(draft):
+            evidence_blob = cited_evidence
+            durations = _durations(cited_evidence)
+            if not cited_raw:
+                violations.append("MISSING_NUMERIC_CITATION")
+    for n, unit in sorted(_durations(draft) - durations):
+        violations.append(f"UNSUPPORTED_DURATION:{n} {unit}")
     allowed_currency = _extract_currency_norms(evidence_blob)
     allowed_percent = _extract_percent_norms(evidence_blob)
     if decision is not None:
@@ -147,7 +174,8 @@ def verify_and_ground(
             allowed_currency.add(f"{p / 100.0:.2f}")
         allowed_percent.add(f"{decision.fee_bps / 100.0:.2f}")
         allowed_percent.add("0.00")
-        allowed_percent.add("100.00")
+        if decision.outcome_code in {"PRE_DISPATCH_CANCELLATION", "LOST_SHIPMENT_REFUND", "SLA_BREACH_REFUND"}:
+            allowed_percent.add("100.00")
 
     for cur in _extract_currency_norms(draft):
         if cur not in allowed_currency:
@@ -195,26 +223,12 @@ def verify_and_ground(
             cited_sections=sorted(allowed_sections)[:3],
         )
 
-    # Even when the LLM draft passed grounding, ensure consequential decisions ALWAYS include
-    # the authoritative backend-rendered breakdown if missing exact citations or net refund!
-    final_msg = draft.strip()
+    # A valid number alone does not establish that the model used it correctly.
+    # Replace the entire financial narrative, including otherwise valid model prose.
     if decision is not None:
-        auth_block = render_authoritative_decision(
-            decision, proposal=proposal, escalation_id=escalation_id
+        return GroundingResult(
+            passed=True,
+            final_message=render_authoritative_decision(decision, proposal=proposal, escalation_id=escalation_id),
+            cited_sections=list(decision.applied_rules),
         )
-        missing_rule = any(r not in final_msg for r in decision.applied_rules)
-        missing_amount = (
-            decision.decision == "ELIGIBLE"
-            and f"{decision.refund_paise / 100.0:.2f}" not in _extract_currency_norms(final_msg)
-        )
-        missing_proposal = proposal is not None and proposal.id not in final_msg
-        if missing_rule or missing_amount or missing_proposal:
-            final_msg = f"{final_msg}\n\n{auth_block}" if final_msg else auth_block
-            cited_raw = list(dict.fromkeys(cited_raw + list(decision.applied_rules)))
-
-    return GroundingResult(
-        passed=True,
-        final_message=final_msg,
-        violations=[],
-        cited_sections=list(dict.fromkeys(cited_raw)),
-    )
+    return GroundingResult(passed=True, final_message=draft.strip(), cited_sections=list(dict.fromkeys(cited_raw)))

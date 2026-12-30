@@ -14,7 +14,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator, Optional
 
+SCHEMA_VERSION = 2
+
 SCHEMA_SQL = """
+PRAGMA user_version = 2;
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS accounts (
@@ -97,6 +100,8 @@ CREATE TABLE IF NOT EXISTS proposals (
     )),
     outcome_code TEXT,
     attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+    chat_trace_id TEXT,
+    approval_trace_id TEXT,
     execution_token TEXT,
     execution_started_at TEXT,
     created_at TEXT NOT NULL,
@@ -149,6 +154,7 @@ CREATE TABLE IF NOT EXISTS conversation_state (
     intent_version INTEGER NOT NULL DEFAULT 0,
     state_version INTEGER NOT NULL DEFAULT 1,
     pending_proposal_id TEXT,
+    active_trace_id TEXT,
     mentioned_order_ids_json TEXT NOT NULL DEFAULT '[]',
     updated_at TEXT NOT NULL
 );
@@ -156,7 +162,9 @@ CREATE TABLE IF NOT EXISTS conversation_state (
 CREATE TABLE IF NOT EXISTS messages (
     message_id TEXT PRIMARY KEY,
     client_message_id TEXT UNIQUE,
-    status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('PROCESSING', 'COMPLETED')),
+    request_id TEXT,
+    payload_fingerprint TEXT,
+    status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('PROCESSING', 'COMPLETED', 'FAILED')),
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
     content TEXT NOT NULL,
     trace_id TEXT,
@@ -327,13 +335,13 @@ class SandboxManager:
         self.template_db = template_db
         self.seed_fn = seed_fn
         self.ttl_seconds = ttl_seconds
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         self._ensure_template()
 
     def _ensure_template(self) -> None:
         with self._lock:
-            if not self.template_db.exists():
+            if not self.template_db.exists() or not self._compatible(self.template_db):
                 tmp = self.template_db.with_suffix(".tmp.db")
                 if tmp.exists():
                     tmp.unlink()
@@ -341,37 +349,53 @@ class SandboxManager:
                 self.seed_fn(tmp)
                 tmp.replace(self.template_db)
 
+    @staticmethod
+    def _compatible(path: Path) -> bool:
+        with transaction(path) as conn:
+            return conn.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
     def create_session(self) -> tuple[str, Path]:
-        self._ensure_template()
-        session_id = f"sess_{secrets.token_urlsafe(18)}"
-        db_path = self.sessions_dir / f"{session_id}.db"
-        shutil.copy2(self.template_db, db_path)
-        self.cleanup_expired()
-        return session_id, db_path
+        with self._lock:
+            self._ensure_template()
+            self.cleanup_expired()
+            session_id = f"sess_{secrets.token_urlsafe(18)}"
+            db_path = self.sessions_dir / f"{session_id}.db"
+            shutil.copyfile(self.template_db, db_path)
+            os.utime(db_path, None)
+            return session_id, db_path
 
     def get_session_db(self, session_id: str) -> Optional[Path]:
-        if not session_id or not session_id.startswith("sess_"):
+        if not session_id or not session_id.startswith("sess_") or Path(session_id).name != session_id:
             return None
-        safe_name = Path(session_id).name
-        if safe_name != session_id:
-            return None
-        db_path = self.sessions_dir / f"{safe_name}.db"
-        if not db_path.exists():
-            return None
-        try:
-            os.utime(db_path, None)
-        except OSError:
-            pass
-        return db_path
+        db_path = self.sessions_dir / f"{session_id}.db"
+        with self._lock:
+            try:
+                if time.time() - db_path.stat().st_mtime >= self.ttl_seconds:
+                    return None
+                # These are disposable demo sandboxes. Never reopen an incompatible schema.
+                if not self._compatible(db_path):
+                    return None
+                os.utime(db_path, None)
+                return db_path
+            except (OSError, sqlite3.Error):
+                return None
 
     def cleanup_expired(self) -> int:
-        now = time.time()
         removed = 0
-        for p in self.sessions_dir.glob("sess_*.db"):
-            try:
-                if now - p.stat().st_mtime > self.ttl_seconds:
-                    p.unlink(missing_ok=True)
+        with self._lock:
+            for path in self.sessions_dir.glob("sess_*.db"):
+                try:
+                    if time.time() - path.stat().st_mtime < self.ttl_seconds:
+                        continue
+                    # Don't unlink a live operation or a recovery candidate.
+                    with transaction(path, immediate=True, busy_timeout_ms=0) as conn:
+                        if conn.execute(
+                            "SELECT 1 FROM proposals WHERE status='EXECUTING' "
+                            "UNION ALL SELECT 1 FROM messages WHERE status='PROCESSING' LIMIT 1"
+                        ).fetchone():
+                            continue
+                    path.unlink(missing_ok=True)
                     removed += 1
-            except OSError:
-                continue
+                except (OSError, sqlite3.Error):
+                    continue
         return removed

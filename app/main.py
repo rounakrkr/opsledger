@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import os
 import secrets
+import sqlite3
+import threading
 import time
 from collections import defaultdict, deque
 from pathlib import Path
@@ -16,17 +20,31 @@ from fastapi.staticfiles import StaticFiles
 
 from app.agent import run_agent_turn
 from app.config import Settings
-from app.db import SandboxManager, open_connection
+from app.db import SandboxManager, open_connection, transaction
 from app.execution import (
     ProposalConflictError,
     approve_proposal,
     create_manual_escalation,
     reject_proposal,
+    proposal_summary,
 )
 from app.llm import LLMClientProtocol, OpenAICompatibleLLMClient
 from app.retrieval import PolicyRetriever
-from app.schemas import ApprovalResponse, ChatRequest, ChatResponse, EscalateRequest, PresetScenario
+from app.schemas import (
+    ApiError, ApprovalResponse, ChatRequest, ChatResponse, EscalateRequest,
+    EscalationResponse, HealthResponse, IndexResponse, MetricsResponse, PresetScenario,
+    ProposalSummary, ResetResponse, SessionResponse, StateResponse, TraceResponse,
+)
 from app.seed import seed_database
+
+ERRORS = {
+    400: {"model": ApiError, "description": "Session or confirmation required"},
+    404: {"model": ApiError, "description": "Resource not found"},
+    409: {"model": ApiError, "description": "Stale intent, conflicting request or terminal proposal"},
+    410: {"model": ApiError, "description": "Sandbox expired"},
+    429: {"model": ApiError, "description": "Rate limit or daily provider budget reached"},
+    503: {"model": ApiError, "description": "Temporary provider or database failure"},
+}
 
 COOKIE_NAME = "opsledger_sid"
 
@@ -87,27 +105,27 @@ class RateLimiter:
         self._day_key: str = ""
         self._day_count: int = 0
 
+        self._lock = threading.Lock()
+
     def check_and_record(self, client_ip: str) -> None:
-        now = time.time()
-        day = time.strftime("%Y-%m-%d", time.gmtime(now))
-        if day != self._day_key:
-            self._day_key = day
-            self._day_count = 0
-        if self._day_count >= self.daily_cap:
-            raise HTTPException(
-                status_code=429,
-                detail="Daily demo LLM budget cap reached. Please use local --replay mode or try tomorrow.",
-            )
-        q = self._ip_hits[client_ip]
-        while q and now - q[0] > 60.0:
-            q.popleft()
-        if len(q) >= self.per_min:
-            raise HTTPException(
-                status_code=429,
-                detail=f"Rate limit exceeded ({self.per_min} requests/minute). Please pause briefly.",
-            )
-        q.append(now)
-        self._day_count += 1
+        now = time.monotonic()
+        with self._lock:
+            q = self._ip_hits[client_ip]
+            while q and now - q[0] >= 60:
+                q.popleft()
+            if len(q) >= self.per_min:
+                raise HTTPException(429, detail={"code": "RATE_LIMITED", "message": "Please pause briefly."})
+            q.append(now)
+
+    def reserve_call(self) -> None:
+        """One slot per outbound call, including every retry. Shared by both clients."""
+        with self._lock:
+            day = time.strftime("%Y-%m-%d", time.gmtime())
+            if day != self._day_key:
+                self._day_key, self._day_count = day, 0
+            if self._day_count >= self.daily_cap:
+                raise HTTPException(429, detail={"code": "BUDGET_EXHAUSTED", "message": "Daily demo budget reached."})
+            self._day_count += 1
 
 
 def create_app(
@@ -121,14 +139,15 @@ def create_app(
         seed_fn=seed_database,
         ttl_seconds=cfg.session_ttl_seconds,
     )
+    limiter = RateLimiter(cfg.rate_limit_per_min, cfg.daily_llm_call_cap)
     retriever = PolicyRetriever(
-        cfg.kb_dir,
+        reserve_call=limiter.reserve_call,
+        kb_dir=cfg.kb_dir,
         embedding_base_url=cfg.embedding_base_url,
         embedding_api_key=cfg.embedding_api_key,
         embedding_model=cfg.embedding_model,
     )
-    active_llm: LLMClientProtocol = llm_client or OpenAICompatibleLLMClient(cfg)
-    limiter = RateLimiter(cfg.rate_limit_per_min, cfg.daily_llm_call_cap)
+    active_llm: LLMClientProtocol = llm_client or OpenAICompatibleLLMClient(cfg, reserve_call=limiter.reserve_call)
 
     app = FastAPI(title="OpsLedger", version="1.0.0")
     app.state.settings = cfg
@@ -136,21 +155,37 @@ def create_app(
     app.state.retriever = retriever
     app.state.llm = active_llm
 
+    @app.exception_handler(ProposalConflictError)
+    async def conflict_handler(request: Request, exc: ProposalConflictError):
+        return JSONResponse(status_code=exc.http_status, content={"detail": {"code": exc.code, "message": exc.message}})
+
+    @app.exception_handler(sqlite3.OperationalError)
+    async def db_error(request: Request, exc: sqlite3.OperationalError):
+        return JSONResponse(status_code=503, content={"detail": {
+            "code": "DATABASE_UNAVAILABLE", "message": "Refresh the ledger before retrying."
+        }})
+
+    def limit(request: Request, scope: str) -> None:
+        ip = request.client.host if request.client else "unknown"
+        limiter.check_and_record(f"{scope}:{ip}")
+
     static_dir = Path(__file__).resolve().parents[1] / "static"
     if static_dir.exists():
         app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 
-    def _set_cookie(response: Response, sid: str) -> None:
+    def _set_cookie(request: Request, response: Response, sid: str) -> None:
         response.set_cookie(
             key=COOKIE_NAME,
             value=sid,
             httponly=True,
+            secure=(request.url.scheme == "https" or os.getenv("RENDER") == "true"
+                    or request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower() == "https"),
             samesite="lax",
             max_age=cfg.session_ttl_seconds,
         )
 
     def _resolve_session_db(request: Request, response: Response, *, allow_create: bool = True) -> tuple[str, Path]:
-        sid = request.cookies.get(COOKIE_NAME) or request.headers.get("X-Session-ID") or ""
+        sid = request.cookies.get(COOKIE_NAME) or ""
         if sid:
             db_path = sandbox_mgr.get_session_db(sid)
             if db_path is not None:
@@ -166,10 +201,10 @@ def create_app(
                 detail={"code": "SESSION_REQUIRED", "message": "Active sandbox session required."},
             )
         new_sid, db_path = sandbox_mgr.create_session()
-        _set_cookie(response, new_sid)
+        _set_cookie(request, response, new_sid)
         return new_sid, db_path
 
-    @app.get("/")
+    @app.get("/", response_model=IndexResponse, responses=None)
     def index():
         idx = static_dir / "index.html"
         if idx.exists():
@@ -179,11 +214,11 @@ def create_app(
             "status": "ok",
             "app_today": cfg.app_today.isoformat(),
             "model": active_llm.model,
-            "retrieval_mode": "hybrid" if retriever.manifest_valid else "bm25",
+            "retrieval_mode": "hybrid" if cfg.retrieval_mode == "hybrid" and cfg.embedding_api_key and retriever.manifest_valid else "bm25",
             "docs": "/docs",
         }
 
-    @app.get("/health")
+    @app.get("/health", response_model=HealthResponse, responses=None)
     def health() -> dict[str, Any]:
         """Lightweight Render health check — zero LLM calls, zero session creation."""
         return {
@@ -195,26 +230,26 @@ def create_app(
             "model": active_llm.model,
         }
 
-    @app.post("/api/session")
+    @app.post("/api/session", response_model=SessionResponse, responses=ERRORS)
     def init_session(request: Request, response: Response) -> dict[str, Any]:
+        limit(request, "sessions")
         sid, _ = _resolve_session_db(request, response, allow_create=True)
         return {
             "session_id": sid,
             "app_today": cfg.app_today.isoformat(),
             "policy_version": cfg.policy_version,
             "model": active_llm.model,
-            "retrieval_mode": "hybrid" if retriever.manifest_valid else "bm25",
+            "retrieval_mode": "hybrid" if cfg.retrieval_mode == "hybrid" and cfg.embedding_api_key and retriever.manifest_valid else "bm25",
         }
 
     @app.get("/api/presets", response_model=list[PresetScenario])
     def get_presets() -> list[PresetScenario]:
         return PRESETS
 
-    @app.get("/api/state")
+    @app.get("/api/state", response_model=StateResponse, responses=ERRORS)
     def get_state(request: Request, response: Response) -> dict[str, Any]:
-        sid, db_path = _resolve_session_db(request, response, allow_create=True)
-        conn = open_connection(db_path)
-        try:
+        sid, db_path = _resolve_session_db(request, response, allow_create=False)
+        with transaction(db_path) as conn:
             orders = [
                 dict(r)
                 for r in conn.execute(
@@ -232,21 +267,23 @@ def create_app(
                     """
                 ).fetchall()
             ]
-            refunds = [dict(r) for r in conn.execute("SELECT * FROM refunds ORDER BY created_at DESC").fetchall()]
-            proposals = [dict(r) for r in conn.execute("SELECT * FROM proposals ORDER BY created_at DESC").fetchall()]
-            escalations = [dict(r) for r in conn.execute("SELECT * FROM escalations ORDER BY created_at DESC").fetchall()]
-            conv = dict(conn.execute("SELECT * FROM conversation_state WHERE id = 1").fetchone())
-            messages = [
-                {"role": r["role"], "content": r["content"], "trace_id": r["trace_id"], "created_at": r["created_at"]}
-                for r in conn.execute("SELECT role, content, trace_id, created_at FROM messages ORDER BY rowid ASC").fetchall()
+            refunds = [
+                {**dict(r), "applied_rules": json.loads(r["applied_rules_json"])}
+                for r in conn.execute("SELECT * FROM refunds ORDER BY created_at DESC")
             ]
-        finally:
-            conn.close()
+            proposals = [proposal_summary(r) for r in conn.execute("SELECT * FROM proposals ORDER BY rowid DESC")]
+            escalations = [dict(r) for r in conn.execute("SELECT * FROM escalations ORDER BY rowid DESC")]
+            conv = dict(conn.execute("SELECT * FROM conversation_state WHERE id=1").fetchone())
+            messages = [
+                {"role": r["role"], "content": r["content"], "trace_id": r["trace_id"], "created_at": r["created_at"],
+                 "response": json.loads(r["response_json"]) if r["role"] == "assistant" else None}
+                for r in conn.execute("SELECT * FROM messages WHERE status='COMPLETED' ORDER BY rowid")
+            ]
         return {
             "session_id": sid,
             "app_today": cfg.app_today.isoformat(),
             "model": active_llm.model,
-            "retrieval_mode": "hybrid" if retriever.manifest_valid else "bm25",
+            "retrieval_mode": "hybrid" if cfg.retrieval_mode == "hybrid" and cfg.embedding_api_key and retriever.manifest_valid else "bm25",
             "state_version": conv["state_version"],
             "conversation_state": conv,
             "orders": orders,
@@ -256,82 +293,78 @@ def create_app(
             "messages": messages,
         }
 
-    @app.post("/api/chat", response_model=ChatResponse)
+    @app.post("/api/chat", response_model=ChatResponse, responses={**ERRORS, 202: {"model": ChatResponse, "description": "Operation in progress"}})
     async def chat(payload: ChatRequest, request: Request, response: Response) -> ChatResponse:
-        client_ip = request.client.host if request.client else "unknown"
-        limiter.check_and_record(client_ip)
-        _, db_path = _resolve_session_db(request, response, allow_create=True)
+        limit(request, "chat")
+        _, db_path = _resolve_session_db(request, response, allow_create=False)
         try:
-            return await run_agent_turn(
+            result = await run_agent_turn(
                 db_path,
                 user_message=payload.message,
                 chaos_mode=payload.chaos_mode,
                 settings=cfg,
                 retriever=retriever,
                 llm_client=active_llm,
-                client_message_id=payload.client_message_id,
+                client_message_id=payload.client_message_id, preset_id=payload.preset_id,
             )
-        except ProposalConflictError as exc:
-            raise HTTPException(
-                status_code=exc.http_status,
-                detail={"code": exc.code, "message": exc.message},
-            )
+        except (RuntimeError, asyncio.TimeoutError, ValueError, KeyError, IndexError) as exc:
+            raise HTTPException(503, detail={
+                "code": "PROVIDER_UNAVAILABLE",
+                "message": "The agent could not finish. Refresh the ledger and retry with a new message ID.",
+            }) from exc
+        if result.answer_type == "PROCESSING":
+            response.status_code = 202
+        return result
 
-    @app.post("/api/proposals/{proposal_id}/approve")
+    @app.post("/api/proposals/{proposal_id}/approve", response_model=ApprovalResponse, responses={**ERRORS, 202: {"model": ApprovalResponse, "description": "Operation in progress"}})
     def approve(proposal_id: str, request: Request, response: Response):
         _, db_path = _resolve_session_db(request, response, allow_create=False)
         trace_id = f"tr_{secrets.token_hex(5)}"
-        try:
-            res, code = approve_proposal(
-                db_path,
-                proposal_id,
-                settings=cfg,
-                trace_id=trace_id,
-            )
-            return JSONResponse(status_code=code, content=res.model_dump())
-        except ProposalConflictError as exc:
-            raise HTTPException(
-                status_code=exc.http_status,
-                detail={"code": exc.code, "message": exc.message},
-            )
+        res, code = approve_proposal(db_path, proposal_id, settings=cfg, trace_id=trace_id)
+        response.status_code = 202 if res.status == "EXECUTING" else code
+        return res
 
-    @app.post("/api/proposals/{proposal_id}/reject")
+    @app.post("/api/proposals/{proposal_id}/reject", response_model=ProposalSummary, responses=ERRORS)
     def reject(proposal_id: str, request: Request, response: Response):
         _, db_path = _resolve_session_db(request, response, allow_create=False)
         trace_id = f"tr_{secrets.token_hex(5)}"
-        try:
-            return reject_proposal(db_path, proposal_id, trace_id=trace_id)
-        except ProposalConflictError as exc:
-            raise HTTPException(
-                status_code=exc.http_status,
-                detail={"code": exc.code, "message": exc.message},
-            )
+        return reject_proposal(db_path, proposal_id, trace_id=trace_id)
 
-    @app.get("/api/proposals/{proposal_id}")
-    def get_proposal(proposal_id: str, request: Request, response: Response) -> dict[str, Any]:
+    @app.get("/api/proposals/{proposal_id}", response_model=ProposalSummary, responses=ERRORS)
+    def get_proposal(proposal_id: str, request: Request, response: Response) -> ProposalSummary:
         _, db_path = _resolve_session_db(request, response, allow_create=False)
         conn = open_connection(db_path)
         try:
             row = conn.execute("SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)).fetchone()
             if row is None:
                 raise HTTPException(status_code=404, detail={"code": "PROPOSAL_NOT_FOUND", "message": "Proposal not found."})
-            return dict(row)
+            return proposal_summary(row)
         finally:
             conn.close()
 
-    @app.post("/api/escalations")
+    @app.post("/api/escalations", response_model=EscalationResponse, responses=ERRORS)
     def create_escalation(payload: EscalateRequest, request: Request, response: Response) -> dict[str, Any]:
-        _, db_path = _resolve_session_db(request, response, allow_create=True)
+        _, db_path = _resolve_session_db(request, response, allow_create=False)
         trace_id = f"tr_{secrets.token_hex(5)}"
-        return create_manual_escalation(
-            db_path,
-            topic=payload.topic,
-            reason_code="KNOWLEDGE_GAP_ESCALATION",
-            order_id=payload.order_id,
-            trace_id=trace_id,
+        with transaction(db_path) as conn:
+            row = conn.execute(
+                "SELECT response_json FROM messages WHERE role='assistant' AND trace_id=? AND status='COMPLETED'",
+                (payload.chat_trace_id,),
+            ).fetchone()
+        if not row:
+            raise ProposalConflictError("ESCALATION_NOT_OFFERED", "No matching review offer in this sandbox.")
+        offer = ChatResponse.model_validate_json(row[0])
+        oid = offer.decision.order_id if offer.decision else None
+        if not offer.escalation_required or offer.proposed_escalation_topic != payload.topic or oid != payload.order_id:
+            raise ProposalConflictError("ESCALATION_MISMATCH", "Confirm the exact review offer shown in chat.")
+        ticket = create_manual_escalation(
+            db_path, topic=payload.topic,
+            reason_code=offer.escalation_reason_code or "KNOWLEDGE_GAP_ESCALATION",
+            order_id=oid, trace_id=trace_id,
         )
+        return {**ticket, "trace_id": trace_id}
 
-    @app.get("/api/traces/{trace_id}")
+    @app.get("/api/traces/{trace_id}", response_model=TraceResponse, responses=ERRORS)
     def get_trace(trace_id: str, request: Request, response: Response) -> dict[str, Any]:
         _, db_path = _resolve_session_db(request, response, allow_create=False)
         conn = open_connection(db_path)
@@ -360,10 +393,10 @@ def create_app(
             ],
         }
 
-    @app.get("/api/metrics")
+    @app.get("/api/metrics", response_model=MetricsResponse, responses=ERRORS)
     def get_metrics(request: Request, response: Response) -> dict[str, Any]:
         """Stretch #5: Live p50 & p95 latency, average tokens, and USD/INR cost per ticket."""
-        _, db_path = _resolve_session_db(request, response, allow_create=True)
+        _, db_path = _resolve_session_db(request, response, allow_create=False)
         conn = open_connection(db_path)
         try:
             rows = conn.execute("SELECT * FROM metrics_log ORDER BY id ASC").fetchall()
@@ -398,11 +431,12 @@ def create_app(
             "total_cost_inr": round(sum(inr), 4),
         }
 
-    @app.post("/api/reset")
-    def reset_sandbox(response: Response) -> dict[str, Any]:
+    @app.post("/api/reset", response_model=ResetResponse, responses=ERRORS)
+    def reset_sandbox(request: Request, response: Response) -> dict[str, Any]:
         """Rotate safely to a brand-new seeded SQLite sandbox without deleting active files."""
+        limit(request, "sessions")
         new_sid, _ = sandbox_mgr.create_session()
-        _set_cookie(response, new_sid)
+        _set_cookie(request, response, new_sid)
         return {"status": "reset", "session_id": new_sid, "app_today": cfg.app_today.isoformat()}
 
     return app

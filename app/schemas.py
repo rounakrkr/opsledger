@@ -32,6 +32,7 @@ AnswerType = Literal[
     "APPROVAL_REQUIRED",
     "DENIED",
     "ABSTAIN",
+    "REVIEW_REQUIRED",
     "PROCESSING",
     "SUCCESS",
     "ESCALATED",
@@ -130,6 +131,9 @@ class CitationItem(BaseModel):
 
 
 class ProposalSummary(BaseModel):
+    chat_trace_id: Optional[str] = None
+    approval_trace_id: Optional[str] = None
+    attempts: int = 0
     id: str
     order_id: str
     reason: ReasonCode
@@ -168,14 +172,17 @@ class TurnMetrics(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class ChatRequest(BaseModel):
+class ChatRequest(StrictModel):
     message: str = Field(min_length=1, max_length=1500)
     chaos_mode: bool = False
-    client_message_id: Optional[str] = Field(default=None, max_length=128)
+    client_message_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     preset_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class ChatResponse(BaseModel):
+    chat_trace_id: str
+    escalation_id: Optional[str] = None
+    escalation_reason_code: Optional[str] = None
     request_id: str
     trace_id: str
     state_version: int
@@ -193,6 +200,8 @@ class ChatResponse(BaseModel):
 
 
 class ApprovalResponse(BaseModel):
+    chat_trace_id: Optional[str] = None
+    approval_trace_id: str
     proposal_id: str
     order_id: str
     status: ProposalStatus
@@ -212,7 +221,8 @@ class ApprovalResponse(BaseModel):
     state_version: int
 
 
-class EscalateRequest(BaseModel):
+class EscalateRequest(StrictModel):
+    chat_trace_id: str = Field(min_length=1, max_length=64)
     topic: str = Field(min_length=3, max_length=500)
     order_id: Optional[str] = None
 
@@ -236,3 +246,143 @@ class PresetScenario(BaseModel):
     chaos_mode: bool
     prompt: str
     description: str
+
+
+class ApiError(BaseModel):
+    class Detail(BaseModel):
+        code: str
+        message: str
+
+    detail: Detail
+
+
+class ServiceInfo(BaseModel):
+    app_today: str
+    model: str
+    retrieval_mode: str
+
+
+class IndexResponse(ServiceInfo):
+    service: str
+    status: str
+    docs: str
+
+
+class HealthResponse(BaseModel):
+    status: str
+    app_today: str
+    model: str
+    policy_version: str
+    kb_sections: int
+    embeddings_ready: bool
+
+
+class SessionResponse(ServiceInfo):
+    session_id: str
+    policy_version: str
+
+
+class ResetResponse(BaseModel):
+    status: str
+    session_id: str
+    app_today: str
+
+
+class OrderView(BaseModel):
+    order_id: str
+    account_id: str
+    customer_name: str
+    tier: str
+    region: str
+    fraud_hold: bool
+    refund_count_90d: int
+    item_name: str
+    category: str
+    item_price_paise: int
+    shipping_paise: int
+    total_paid_paise: int
+    payment_status: str
+    order_date: str
+    delivered_date: Optional[str]
+    status: str
+    opened: bool
+    defect_verified: bool
+    chargeback_active: bool
+    chaos_scenario: str
+    shipment_status: Optional[str]
+    carrier: Optional[str]
+    promised_delivery_date: Optional[str]
+
+
+class RefundView(BaseModel):
+    refund_id: str
+    order_id: str
+    proposal_id: Optional[str]
+    gateway_txn_id: Optional[str]
+    idempotency_key: str
+    amount_paise: int
+    restocking_fee_paise: int
+    shipping_refund_paise: int
+    reason: str
+    status: str
+    created_at: str
+    applied_rules: list[str]
+
+
+class EscalationView(BaseModel):
+    escalation_id: str
+    order_id: Optional[str]
+    proposal_id: Optional[str] = None
+    reason_code: str
+    summary: str
+    created_at: str
+
+
+class EscalationResponse(EscalationView):
+    state_version: int
+    replayed: bool
+    trace_id: str
+
+
+class ConversationView(BaseModel):
+    active_order_id: Optional[str]
+    active_reason: Optional[str]
+    pending_proposal_id: Optional[str]
+    intent_version: int
+    state_version: int
+
+
+class MessageView(BaseModel):
+    role: str
+    content: str
+    trace_id: Optional[str]
+    created_at: str
+    response: Optional[ChatResponse] = None
+
+
+class StateResponse(ServiceInfo):
+    session_id: str
+    state_version: int
+    conversation_state: ConversationView
+    orders: list[OrderView]
+    refunds: list[RefundView]
+    proposals: list[ProposalSummary]
+    escalations: list[EscalationView]
+    messages: list[MessageView]
+
+
+class TraceResponse(BaseModel):
+    trace_id: str
+    events: list[TraceEvent]
+
+
+class MetricsResponse(BaseModel):
+    tickets: int = Field(description="Completed chat turns in this sandbox")
+    p50_latency_ms: float
+    p95_latency_ms: float
+    avg_input_tokens: float
+    avg_output_tokens: float
+    avg_cost_usd: float
+    avg_cost_inr: float
+    total_cost_usd: float
+    total_cost_inr: float

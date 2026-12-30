@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from collections import defaultdict
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -93,7 +94,8 @@ async def evaluate_case(
                 settings=settings,
                 retriever=retriever,
                 llm_client=llm,
-                retrieval_mode_override=retrieval_mode,
+                retrieval_mode_override=retrieval_mode if live else "bm25",
+                client_message_id=f"{case['id']}-{idx}",
             )
             turn_responses.append(resp)
             total_in += resp.metrics.input_tokens
@@ -257,8 +259,10 @@ async def evaluate_case(
         "latency_ms": int((time.perf_counter() - t0) * 1000),
         "input_tokens": total_in,
         "output_tokens": total_out,
-        "cost_usd": round(total_usd, 6),
-        "cost_inr": round(total_inr, 4),
+        "cost_usd": round(total_usd, 6) if live else 0.0,
+        "cost_inr": round(total_inr, 4) if live else 0.0,
+        "recorded_cost_usd": 0.0 if live else round(total_usd, 6),
+        "recorded_cost_inr": 0.0 if live else round(total_inr, 4),
         "final_answer_preview": last_resp.message[:180],
         "grounding_blocked": last_resp.grounding_blocked,
     }
@@ -274,6 +278,9 @@ async def run_suite(
     cases_path: Path = CASES_PATH,
 ) -> dict[str, Any]:
     settings = Settings.from_env()
+    if not live:
+        retrieval_mode = "bm25"
+        settings = replace(settings, llm_api_key="", embedding_api_key="", retrieval_mode="bm25")
     # Fast backoff during evals while keeping exact retry counts (3 attempts)
     eval_settings = Settings(
         **{**settings.__dict__, "gateway_backoff_ms": (10, 20)}
@@ -332,6 +339,8 @@ async def run_suite(
         "avg_cost_usd": round(sum(r["cost_usd"] for r in results) / len(results), 6),
         "total_cost_usd": round(sum(r["cost_usd"] for r in results), 6),
         "total_cost_inr": round(sum(r["cost_inr"] for r in results), 4),
+        "recorded_cost_usd": round(sum(r.get("recorded_cost_usd", 0) for r in results), 6),
+        "recorded_cost_inr": round(sum(r.get("recorded_cost_inr", 0) for r in results), 4),
         "cases": results,
     }
 
@@ -340,6 +349,8 @@ async def run_suite(
         f"p50={summary['p50_latency_ms']}ms p95={summary['p95_latency_ms']}ms | "
         f"avg=${summary['avg_cost_usd']:.5f}/ticket | total=Rs.{summary['total_cost_inr']:.2f} ==="
     )
+    if not live:
+        print(f"Offline BM25 replay | Live spend: Rs.0.00 | Historical model estimate: Rs.{summary['recorded_cost_inr']:.2f}")
     for g, st in summary["by_group"].items():
         print(f"  - {g:<22}: {st['passed']}/{st['total']}")
     return summary
@@ -365,7 +376,7 @@ async def main() -> None:
 
     if args.ablation:
         if not args.live:
-            print("Note: --ablation implies --live")
+            parser.error("--ablation requires explicit --live")
         setups = [
             ("Setup_A_Qwen3_235B_BM25", settings.llm_model, "bm25", False),
             ("Setup_B_Qwen3_235B_Hybrid_RRF", settings.llm_model, "hybrid", True),

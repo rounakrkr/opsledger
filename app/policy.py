@@ -47,6 +47,12 @@ def fetch_order_bundle(conn: sqlite3.Connection, order_id: str) -> Optional[dict
     if row is None:
         return None
     bundle = dict(row)
+    # A claim reserves a velocity slot until it either settles or escalates.
+    bundle["reserved_refunds"] = conn.execute(
+        "SELECT COUNT(*) FROM proposals p JOIN orders o USING(order_id) "
+        "WHERE o.account_id=? AND p.status='EXECUTING' AND p.order_id<>?",
+        (bundle["account_id"], order_id),
+    ).fetchone()[0]
     refund_row = conn.execute(
         "SELECT * FROM refunds WHERE order_id = ? LIMIT 1", (order_id,)
     ).fetchone()
@@ -125,7 +131,7 @@ def evaluate_order_bundle(
                 escalation_reason_code="LEGACY_PARTIAL_REFUND_REVIEW",
                 summary=(
                     f"Order {order_id} already has a legacy partial refund ({existing_refund['refund_id']}). "
-                    "Automated second refunds are blocked; escalated for accounting review [POL-10 §1.1]."
+                    "Automated second refunds are blocked; human accounting review required [POL-10 §1.1]."
                 ),
             )
         return PolicyDecision(
@@ -165,7 +171,7 @@ def evaluate_order_bundle(
             escalation_reason_code="FRAUD_OR_CHARGEBACK_HOLD",
             summary=(
                 f"Automated refund for {order_id} is blocked due to an active {flag}. "
-                "Escalated to Risk & Fraud Operations with ₹0.00 automated payout [POL-04 §1.1]."
+                "Human review required by Risk & Fraud Operations with ₹0.00 automated payout [POL-04 §1.1]."
             ),
         )
 
@@ -188,7 +194,8 @@ def evaluate_order_bundle(
             ),
         )
 
-    if int(bundle["refund_count_90d"]) >= VELOCITY_LIMIT_90D:
+    reserved = int(bundle.get("reserved_refunds", 0))
+    if int(bundle["refund_count_90d"]) + reserved >= VELOCITY_LIMIT_90D:
         add_applied("POL-04 §1.2")
         return PolicyDecision(
             order_id=order_id,
@@ -203,7 +210,7 @@ def evaluate_order_bundle(
             escalation_reason_code="REFUND_VELOCITY_LIMIT",
             summary=(
                 f"Account {bundle['account_id']} has {bundle['refund_count_90d']} refunds in the last 90 days "
-                "(threshold: 3). Automated refund blocked and escalated for manual review [POL-04 §1.2]."
+                f"and {reserved} in progress (threshold: 3). Human review required [POL-04 §1.2]."
             ),
         )
 
@@ -211,7 +218,7 @@ def evaluate_order_bundle(
     # Dimension 2: Fulfilment Lifecycle (Cancelled / Pre-Dispatch / In-Transit)
     # ------------------------------------------------------------------
     order_status = bundle["status"]
-    shipment_status = bundle.get("shipment_status") or "PENDING"
+    shipment_status = bundle.get("shipment_status")
 
     if order_status == "CANCELLED_REFUND_ESCALATED":
         add_applied("POL-10 §2.1")
@@ -248,6 +255,13 @@ def evaluate_order_bundle(
         )
 
     if order_status in ("PROCESSING", "PACKED"):
+        if shipment_status not in ("PENDING", "PACKED"):
+            return PolicyDecision(
+                order_id=order_id, reason_requested=reason, decision="DENIED",
+                outcome_code="SHIPMENT_NOT_CANCELLABLE", policy_version=policy_version,
+                addendum_applied=addendum_active, applied_rules=["POL-08 §1.1"],
+                summary="Shipment is not confirmed as pre-dispatch. Cancellation blocked [POL-08 §1.1].",
+            )
         add_applied("POL-08 §1.1", "POL-02 §1.2")
         refund_paise = min(total_paid_paise, merchandise_paise + shipping_paise)
         return PolicyDecision(
@@ -362,7 +376,7 @@ def evaluate_order_bundle(
             escalation_reason_code="UNVERIFIED_DEFECT_REVIEW",
             summary=(
                 f"Order {order_id} does not have a verified defect flag in the database (defect_verified=false). "
-                "Fee and shipping waivers cannot be granted automatically; escalated for QA inspection [POL-07 §1.1] [POL-07 §1.3]."
+                "Fee and shipping waivers cannot be granted automatically; human review required for QA inspection [POL-07 §1.1] [POL-07 §1.3]."
             ),
         )
 
@@ -381,7 +395,7 @@ def evaluate_order_bundle(
             escalation_reason_code="UNVERIFIED_TRANSIT_DAMAGE_REVIEW",
             summary=(
                 f"Order {order_id} has no verified transit damage record. "
-                "Escalated for carrier damage verification [POL-07 §1.1] [POL-07 §1.3]."
+                "Human review required for carrier damage verification [POL-07 §1.1] [POL-07 §1.3]."
             ),
         )
 
@@ -403,7 +417,7 @@ def evaluate_order_bundle(
             shipping_paise=shipping_paise,
             applied_rules=applied,
             escalation_reason_code="MISSING_DELIVERY_DATE",
-            summary=f"Order {order_id} lacks a verified delivery date; escalated for manual ops check [POL-01 §2.1].",
+            summary=f"Order {order_id} lacks a verified delivery date; human review required [POL-01 §2.1].",
         )
 
     delivered_date = date.fromisoformat(bundle["delivered_date"])
@@ -451,7 +465,7 @@ def evaluate_order_bundle(
                 escalation_reason_code="WARRANTY_REPLACEMENT_REVIEW",
                 summary=(
                     f"Order {order_id} has a verified defect at day {days_since_delivery}, outside the {window_days}-day "
-                    f"cash refund window but within the {WARRANTY_DAYS}-day warranty. Escalated to Warranty Replacement Desk [POL-05 §1.1]."
+                    f"cash refund window but within the {WARRANTY_DAYS}-day warranty. Human review required by Warranty Replacement Desk [POL-05 §1.1]."
                 ),
             )
         return PolicyDecision(

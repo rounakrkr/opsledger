@@ -7,7 +7,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import httpx
 import numpy as np
@@ -101,11 +101,13 @@ class PolicyRetriever:
         embedding_api_key: str = "",
         embedding_model: str = "qwen/qwen3-embedding-8b",
         timeout_seconds: float = 15.0,
+        reserve_call: Optional[Callable[[], None]] = None,
     ) -> None:
         self.kb_dir = kb_dir
         self.embedding_base_url = embedding_base_url.rstrip("/")
         self.embedding_api_key = embedding_api_key
         self.embedding_model = embedding_model
+        self.reserve_call = reserve_call
         self.timeout_seconds = timeout_seconds
 
         self.chunks: list[KBChunk] = parse_kb_documents(kb_dir / "documents")
@@ -153,6 +155,8 @@ class PolicyRetriever:
         if not (self.embedding_base_url and self.embedding_api_key and self.embedding_model):
             return None
         instructed = f"Instruct: {QUERY_INSTRUCTION}\nQuery: {q_clean}"
+        if self.reserve_call:
+            self.reserve_call()
         r = httpx.post(
             f"{self.embedding_base_url}/embeddings",
             headers={
@@ -168,6 +172,8 @@ class PolicyRetriever:
         if norm == 0.0:
             return None
         vec = vec / norm
+        if len(self._query_vec_cache) >= 256:
+            self._query_vec_cache.pop(next(iter(self._query_vec_cache)), None)
         self._query_vec_cache[q_clean] = vec
         return vec
 
@@ -208,7 +214,7 @@ class PolicyRetriever:
                         fallback_reason = "Query embedding unavailable or dimension mismatch"
                 except Exception as exc:
                     fallback_used = True
-                    fallback_reason = f"Embedding API fallback: {exc}"
+                    fallback_reason = f"Embedding API fallback: {type(exc).__name__}"
             else:
                 fallback_used = True
                 fallback_reason = self.manifest_error or "Embeddings not initialized"

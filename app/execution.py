@@ -53,9 +53,12 @@ def _parse_utc(ts: str) -> datetime:
     return datetime.strptime(ts, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
 
 
-def _row_to_proposal_summary(row: sqlite3.Row) -> ProposalSummary:
+def proposal_summary(row: sqlite3.Row) -> ProposalSummary:
     return ProposalSummary(
         id=row["proposal_id"],
+        chat_trace_id=row["chat_trace_id"],
+        approval_trace_id=row["approval_trace_id"],
+        attempts=row["attempts"],
         order_id=row["order_id"],
         reason=row["reason"],
         status=row["status"],
@@ -101,6 +104,15 @@ def supersede_pending_proposals(
     return cur.rowcount
 
 
+def require_current_turn(conn: sqlite3.Connection, order_id: Optional[str], intent_version: int,
+                         turn_id: Optional[str] = None) -> sqlite3.Row:
+    current = conn.execute("SELECT * FROM conversation_state WHERE id=1").fetchone()
+    if (current["intent_version"] != intent_version or current["active_order_id"] != order_id
+            or (turn_id is not None and current["active_trace_id"] != turn_id)):
+        raise ProposalConflictError("STALE_AGENT_TURN", "The request changed while processing this turn.")
+    return current
+
+
 def create_proposal(
     db_path: Path,
     decision: PolicyDecision,
@@ -110,6 +122,7 @@ def create_proposal(
     settings: Settings,
     trace_id: str,
     seq: int = 10,
+    turn_id: Optional[str] = None,
 ) -> ProposalSummary:
     """Freeze an immutable PENDING refund proposal; never mutates refunds/shipments."""
     if decision.decision != "ELIGIBLE":
@@ -128,6 +141,9 @@ def create_proposal(
     proposal_id = f"PROP-{secrets.token_hex(4).upper()}"
 
     with transaction(db_path, immediate=True) as conn:
+        current = require_current_turn(conn, decision.order_id, intent_version, turn_id)
+        if current["active_reason"] and current["active_reason"] != decision.reason_requested:
+            raise ProposalConflictError("STALE_AGENT_TURN", "Refund reason changed.")
         order_row = conn.execute(
             "SELECT version, status FROM orders WHERE order_id = ?", (decision.order_id,)
         ).fetchone()
@@ -146,6 +162,10 @@ def create_proposal(
                 f"({active_block['proposal_id']}).",
             )
 
+        live = evaluate_order(conn, decision.order_id, decision.reason_requested,
+                              as_of=settings.app_today, policy_version=settings.policy_version)
+        if live != decision:
+            raise ProposalConflictError("PROPOSAL_STALE", "Eligibility changed before staging.")
         supersede_pending_proposals(conn, trace_id=trace_id, seq=seq)
 
         conn.execute(
@@ -156,14 +176,14 @@ def create_proposal(
                 planned_actions_json, applied_rules_json, overridden_rules_json,
                 chaos_mode, idempotency_key, request_fingerprint,
                 status, execution_phase, outcome_code, attempts,
-                execution_token, execution_started_at, created_at, expires_at, updated_at
+                execution_token, execution_started_at, created_at, expires_at, updated_at, chat_trace_id
             ) VALUES (
                 ?, ?, ?, ?, ?, ?,
                 ?, ?, ?, ?, ?,
                 ?, ?, ?,
                 ?, ?, ?,
                 'PENDING', 'NOT_STARTED', NULL, 0,
-                NULL, NULL, ?, ?, ?
+                NULL, NULL, ?, ?, ?, ?
             )
             """,
             (
@@ -187,11 +207,12 @@ def create_proposal(
                 now_iso,
                 expires_iso,
                 now_iso,
+                trace_id,
             ),
         )
         conn.execute(
-            "UPDATE conversation_state SET pending_proposal_id = ?, updated_at = ? WHERE id = 1",
-            (proposal_id, now_iso),
+            "UPDATE conversation_state SET pending_proposal_id = ?, active_reason = ?, updated_at = ? WHERE id = 1",
+            (proposal_id, decision.reason_requested, now_iso),
         )
         bump_state_version(conn)
         append_event(
@@ -211,7 +232,7 @@ def create_proposal(
             },
         )
         row = conn.execute("SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)).fetchone()
-        return _row_to_proposal_summary(row)
+        return proposal_summary(row)
 
 
 def reject_proposal(db_path: Path, proposal_id: str, *, trace_id: str) -> ProposalSummary:
@@ -247,7 +268,7 @@ def reject_proposal(db_path: Path, proposal_id: str, *, trace_id: str) -> Propos
             details={"proposal_id": proposal_id, "order_id": row["order_id"]},
         )
         updated = conn.execute("SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)).fetchone()
-        return _row_to_proposal_summary(updated)
+        return proposal_summary(updated)
 
 
 def create_manual_escalation(
@@ -268,12 +289,15 @@ def create_manual_escalation(
     snapshot = {"topic": topic, "order_id": order_id, "reason_code": reason_code, "operation_key": norm_key}
     with transaction(db_path, immediate=True) as conn:
         existing = conn.execute(
-            "SELECT * FROM escalations WHERE operation_key = ?", (norm_key,)
+            "SELECT * FROM escalations WHERE operation_key=? OR "
+            "(order_id=? AND (proposal_id IS NOT NULL OR reason_code=?)) "
+            "ORDER BY proposal_id IS NOT NULL DESC LIMIT 1", (norm_key, order_id, reason_code)
         ).fetchone()
         if existing is not None:
             st = conn.execute("SELECT state_version FROM conversation_state WHERE id = 1").fetchone()
             return {
                 "escalation_id": existing["escalation_id"],
+                "proposal_id": existing["proposal_id"],
                 "order_id": existing["order_id"],
                 "reason_code": existing["reason_code"],
                 "summary": existing["summary"],
@@ -311,25 +335,13 @@ def create_manual_escalation(
     }
 
 
-def _reconcile_gateway(
-    db_path: Path, idempotency_key: str, request_fingerprint: str
-) -> Optional[dict[str, Any]]:
-    """Query the independent gateway ledger by idempotency_key and validate parameter fingerprint."""
-    conn = open_connection(db_path)
-    try:
-        row = conn.execute(
-            "SELECT * FROM gateway_txns WHERE idempotency_key = ?", (idempotency_key,)
-        ).fetchone()
-        if row is None:
-            return None
-        if row["request_fingerprint"] != request_fingerprint:
-            raise ProposalConflictError(
-                "IDEMPOTENCY_CONFLICT",
-                f"Idempotency key {idempotency_key} already committed with different payment parameters.",
-            )
-        return dict(row)
-    finally:
-        conn.close()
+def _gateway_receipt(conn: sqlite3.Connection, key: str, fingerprint: str) -> Optional[dict[str, Any]]:
+    row = conn.execute("SELECT * FROM gateway_txns WHERE idempotency_key=?", (key,)).fetchone()
+    if row is None:
+        return None
+    if row["request_fingerprint"] != fingerprint:
+        raise ProposalConflictError("IDEMPOTENCY_CONFLICT", "Payment parameters differ from prior commit.")
+    return dict(row)
 
 
 def _invoke_simulated_gateway(
@@ -342,44 +354,38 @@ def _invoke_simulated_gateway(
     request_fingerprint: str,
     chaos_mode: bool,
     chaos_scenario: str,
+    proposal_id: str,
+    execution_token: str,
     attempt: int,
 ) -> dict[str, Any]:
     """Simulated external payment gateway executing in its own independent SQLite transaction."""
-    if chaos_mode and chaos_scenario == "TEMP_503" and attempt < 3:
-        raise GatewayError(503, f"Simulated payment gateway HTTP 503 (attempt {attempt})", ambiguous=False)
-
-    if chaos_mode and chaos_scenario == "CANCEL_SHIP_TIMEOUT_REFUND":
-        raise GatewayError(504, f"Simulated payment gateway HTTP 504 timeout (attempt {attempt})", ambiguous=True)
-
-    # Normal or recovered attempt (or LOST_ACK attempt 1): commit independently inside gateway_txns
     txn_id = f"GW-{secrets.token_hex(4).upper()}"
-    now = utc_now_iso()
     with transaction(db_path, immediate=True) as gw_conn:
-        existing = gw_conn.execute(
-            "SELECT * FROM gateway_txns WHERE idempotency_key = ?", (idempotency_key,)
+        # The simulator shares SQLite with the lease table. Check ownership under
+        # the very same lock that commits the payment, even on the last attempt.
+        owner = gw_conn.execute(
+            "SELECT 1 FROM proposals WHERE proposal_id=? AND status='EXECUTING' "
+            "AND execution_phase='REFUND_IN_PROGRESS' "
+            "AND execution_token=? AND idempotency_key=? AND request_fingerprint=? "
+            "AND order_id=? AND refund_paise=? AND currency=? AND attempts=?",
+            (proposal_id, execution_token, idempotency_key, request_fingerprint,
+             order_id, amount_paise, currency, attempt),
         ).fetchone()
-        if existing is not None:
-            if existing["request_fingerprint"] != request_fingerprint:
-                raise ProposalConflictError(
-                    "IDEMPOTENCY_CONFLICT",
-                    f"Idempotency key {idempotency_key} parameter mismatch at gateway.",
-                )
-            committed = dict(existing)
-        else:
-            gw_conn.execute(
-                """
-                INSERT INTO gateway_txns (
-                    gateway_txn_id, idempotency_key, request_fingerprint,
-                    order_id, amount_paise, currency, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, 'COMMITTED', ?)
-                """,
-                (txn_id, idempotency_key, request_fingerprint, order_id, amount_paise, currency, now),
-            )
-            committed = dict(
-                gw_conn.execute(
-                    "SELECT * FROM gateway_txns WHERE gateway_txn_id = ?", (txn_id,)
-                ).fetchone()
-            )
+        if not owner:
+            raise ProposalConflictError("EXECUTION_RECLAIMED", "Another worker owns this operation.")
+        existing = _gateway_receipt(gw_conn, idempotency_key, request_fingerprint)
+        if existing:
+            return existing
+        if chaos_mode and chaos_scenario == "TEMP_503" and attempt < 3:
+            raise GatewayError(503, f"Simulated payment gateway HTTP 503 (attempt {attempt})")
+        if chaos_mode and chaos_scenario == "CANCEL_SHIP_TIMEOUT_REFUND":
+            raise GatewayError(504, f"Simulated payment gateway HTTP 504 timeout (attempt {attempt})", ambiguous=True)
+        gw_conn.execute(
+            "INSERT INTO gateway_txns (gateway_txn_id, idempotency_key, request_fingerprint, "
+            "order_id, amount_paise, currency, status, created_at) VALUES (?, ?, ?, ?, ?, ?, 'COMMITTED', ?)",
+            (txn_id, idempotency_key, request_fingerprint, order_id, amount_paise, currency, utc_now_iso()),
+        )
+        committed = {"gateway_txn_id": txn_id}
 
     # Simulate "payment committed at gateway, HTTP ACK lost in flight" on attempt 1!
     if chaos_mode and chaos_scenario == "LOST_ACK" and attempt == 1:
@@ -444,6 +450,7 @@ def _build_existing_response(
         attempts=int(proposal["attempts"]),
         replayed=replayed,
         trace_id=trace_id,
+        chat_trace_id=proposal["chat_trace_id"], approval_trace_id=proposal["approval_trace_id"],
         state_version=int(st["state_version"]) if st else 1,
     )
 
@@ -540,6 +547,11 @@ def approve_proposal(
             )
         else:
             # status == 'PENDING' -> check expiry, intent_version, and frozen snapshot drift
+            if conn.execute(
+                "SELECT 1 FROM messages WHERE trace_id=? AND status='PROCESSING'",
+                (prop["chat_trace_id"],),
+            ).fetchone():
+                raise ProposalConflictError("TURN_IN_PROGRESS", "Wait for the chat response before approval.")
             if now_dt > _parse_utc(prop["expires_at"]):
                 conn.execute(
                     "UPDATE proposals SET status = 'EXPIRED', outcome_code = 'PROPOSAL_EXPIRED', updated_at = ? "
@@ -551,8 +563,11 @@ def approve_proposal(
                     f"Proposal {proposal_id} expired at {prop['expires_at']}. Request a fresh proposal.",
                 )
             else:
-                conv = conn.execute("SELECT intent_version FROM conversation_state WHERE id = 1").fetchone()
-                if conv is not None and int(prop["intent_version"]) != int(conv["intent_version"]):
+                conv = conn.execute("SELECT intent_version, active_order_id, active_reason, pending_proposal_id FROM conversation_state WHERE id = 1").fetchone()
+                if (prop["intent_version"] != conv["intent_version"]
+                        or prop["order_id"] != conv["active_order_id"]
+                        or prop["reason"] != conv["active_reason"]
+                        or proposal_id != conv["pending_proposal_id"]):
                     conn.execute(
                         "UPDATE proposals SET status = 'SUPERSEDED', outcome_code = 'INTENT_CHANGED', updated_at = ? "
                         "WHERE proposal_id = ? AND status = 'PENDING'",
@@ -578,6 +593,10 @@ def approve_proposal(
                         live_decision is None
                         or live_decision.decision != "ELIGIBLE"
                         or int(live_bundle["version"]) != int(prop["order_version"])
+                        or live_decision.policy_version != prop["policy_version"]
+                        or live_decision.currency != prop["currency"]
+                        or live_decision.merchandise_paise != prop["gross_paise"]
+                        or live_decision.applied_rules != json.loads(prop["applied_rules_json"])
                         or live_decision.refund_paise != int(prop["refund_paise"])
                         or live_decision.fee_paise != int(prop["fee_paise"])
                         or live_decision.shipping_refund_paise != int(prop["shipping_refund_paise"])
@@ -594,7 +613,6 @@ def approve_proposal(
                             "WHERE id = 1 AND pending_proposal_id = ?",
                             (now_iso, proposal_id),
                         )
-                        bump_state_version(conn)
                         append_event(
                             conn,
                             trace_id=trace_id,
@@ -647,7 +665,13 @@ def approve_proposal(
                             },
                         )
 
-        if conflict_to_raise is None:
+        if conflict_to_raise is not None:
+            conn.execute("UPDATE conversation_state SET pending_proposal_id=NULL WHERE pending_proposal_id=?", (proposal_id,))
+            bump_state_version(conn)
+        else:
+            conn.execute("UPDATE proposals SET approval_trace_id=? WHERE proposal_id=?", (trace_id, proposal_id))
+            conn.execute("UPDATE conversation_state SET pending_proposal_id=NULL WHERE pending_proposal_id=?", (proposal_id,))
+            bump_state_version(conn)
             # Capture immutable execution context before closing Tx 1
             order_id = prop["order_id"]
             reason = prop["reason"]
@@ -672,7 +696,9 @@ def approve_proposal(
     # ==================================================================
     # TRANSACTION 2: Independent Shipment Cancellation (if compound action)
     # ==================================================================
-    shipment_cancelled = current_phase in ("SHIPMENT_CANCELLED", "REFUND_IN_PROGRESS", "RECONCILING", "FINISHED")
+    shipment_cancelled = "CANCEL_SHIPMENT" in planned_actions and current_phase in (
+        "SHIPMENT_CANCELLED", "REFUND_IN_PROGRESS", "RECONCILING", "FINISHED"
+    )
     if "CANCEL_SHIPMENT" in planned_actions and not shipment_cancelled:
         step_t0 = time.perf_counter()
         with transaction(db_path, immediate=True) as conn:
@@ -683,30 +709,43 @@ def approve_proposal(
             if owner["execution_token"] != execution_token or owner["status"] != "EXECUTING":
                 return _build_existing_response(db_path, owner, trace_id=trace_id, replayed=True), 200
             now_iso = utc_now_iso()
-            conn.execute(
-                "UPDATE shipments SET shipment_status = 'CANCELLED', cancelled_at = ? WHERE order_id = ?",
-                (now_iso, order_id),
+            changed = conn.execute(
+                "UPDATE shipments SET shipment_status='CANCELLED', cancelled_at=? "
+                "WHERE order_id=? AND shipment_status IN ('PENDING','PACKED') "
+                "AND EXISTS (SELECT 1 FROM orders WHERE order_id=? AND status IN ('PROCESSING','PACKED'))",
+                (now_iso, order_id, order_id),
             )
-            conn.execute(
-                "UPDATE orders SET status = 'CANCELLED', version = version + 1 WHERE order_id = ?",
-                (order_id,),
-            )
-            conn.execute(
-                "UPDATE proposals SET execution_phase = 'SHIPMENT_CANCELLED', updated_at = ? "
-                "WHERE proposal_id = ? AND execution_token = ?",
-                (now_iso, proposal_id, execution_token),
-            )
-            append_event(
-                conn,
-                trace_id=trace_id,
-                sequence=next_seq(),
-                event_type="SHIPMENT_CANCELLED",
-                component="shipment_service",
-                status="SUCCESS",
-                elapsed_ms=elapsed_ms(),
-                duration_ms=int((time.perf_counter() - step_t0) * 1000),
-                details={"order_id": order_id, "shipment_status": "CANCELLED"},
-            )
+            if changed.rowcount != 1:
+                conn.execute(
+                    "UPDATE proposals SET status='FAILED', outcome_code='SHIPMENT_NOT_CANCELLABLE', "
+                    "execution_phase='FINISHED', updated_at=? WHERE proposal_id=?",
+                    (now_iso, proposal_id),
+                )
+                conflict_to_raise = ProposalConflictError("PROPOSAL_STALE", "Shipment is no longer cancellable.")
+            else:
+                conn.execute(
+                    "UPDATE orders SET status = 'CANCELLED', version = version + 1 WHERE order_id = ?",
+                    (order_id,),
+                )
+                conn.execute(
+                    "UPDATE proposals SET execution_phase = 'SHIPMENT_CANCELLED', updated_at = ? "
+                    "WHERE proposal_id = ? AND execution_token = ?",
+                    (now_iso, proposal_id, execution_token),
+                )
+                append_event(
+                    conn,
+                    trace_id=trace_id,
+                    sequence=next_seq(),
+                    event_type="SHIPMENT_CANCELLED",
+                    component="shipment_service",
+                    status="SUCCESS",
+                    elapsed_ms=elapsed_ms(),
+                    duration_ms=int((time.perf_counter() - step_t0) * 1000),
+                    details={"order_id": order_id, "shipment_status": "CANCELLED"},
+                )
+            bump_state_version(conn)
+        if conflict_to_raise:
+            raise conflict_to_raise
         shipment_cancelled = True
         if simulate_interrupt_after_cancel:
             raise RuntimeError("Simulated process crash immediately after shipment cancellation commit")
@@ -731,8 +770,7 @@ def approve_proposal(
             if owner["execution_token"] != execution_token or owner["status"] != "EXECUTING":
                 return _build_existing_response(db_path, owner, trace_id=trace_id, replayed=True), 200
 
-        # Always reconcile against gateway ledger first before any retry or recovery
-        reconciled = _reconcile_gateway(db_path, idempotency_key, request_fingerprint)
+            reconciled = _gateway_receipt(conn, idempotency_key, request_fingerprint)
         if reconciled is not None:
             committed_txn = reconciled
             with transaction(db_path, immediate=True) as conn:
@@ -783,6 +821,7 @@ def approve_proposal(
                 request_fingerprint=request_fingerprint,
                 chaos_mode=chaos_mode,
                 chaos_scenario=chaos_scenario,
+                proposal_id=proposal_id, execution_token=execution_token,
                 attempt=attempts_done,
             )
             with transaction(db_path, immediate=True) as conn:
@@ -834,10 +873,6 @@ def approve_proposal(
             if backoff_ms > 0:
                 sleep_fn(backoff_ms / 1000.0)
 
-    # One final reconciliation check in case the final attempt committed before timing out
-    if committed_txn is None:
-        committed_txn = _reconcile_gateway(db_path, idempotency_key, request_fingerprint)
-
     # ==================================================================
     # TRANSACTION 4: Atomic Finalization (Refund OR Escalation)
     # ==================================================================
@@ -845,7 +880,7 @@ def approve_proposal(
         live_prop = conn.execute(
             "SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)
         ).fetchone()
-        if live_prop["execution_token"] != execution_token:
+        if live_prop["execution_token"] != execution_token or live_prop["status"] != "EXECUTING":
             # Another recovery worker already took over and finalized this operation
             return _build_existing_response(db_path, live_prop, trace_id=trace_id, replayed=True), 200
 
@@ -855,6 +890,9 @@ def approve_proposal(
         ).fetchone()
         ship_status = ship["shipment_status"] if ship else None
 
+        shipment_cancelled = "CANCEL_SHIPMENT" in planned_actions and ship_status == "CANCELLED"
+        # Re-read under the same lock as finalization, including after retry exhaustion.
+        committed_txn = _gateway_receipt(conn, idempotency_key, request_fingerprint)
         if committed_txn is not None:
             refund_id = f"REF-{secrets.token_hex(4).upper()}"
             conn.execute(
@@ -878,6 +916,11 @@ def approve_proposal(
                     applied_rules_json,
                     now_iso,
                 ),
+            )
+            conn.execute(
+                "UPDATE accounts SET refund_count_90d=refund_count_90d+1 "
+                "WHERE account_id=(SELECT account_id FROM orders WHERE order_id=?)",
+                (order_id,),
             )
             conn.execute(
                 "UPDATE orders SET status = 'REFUNDED', version = version + 1 WHERE order_id = ?",
@@ -938,6 +981,7 @@ def approve_proposal(
                     idempotency_key=idempotency_key,
                     escalation_id=None,
                     attempts=attempts_done,
+                    chat_trace_id=prop["chat_trace_id"], approval_trace_id=trace_id,
                     replayed=False,
                     trace_id=trace_id,
                     state_version=state_version,
@@ -1033,6 +1077,7 @@ def approve_proposal(
                 idempotency_key=idempotency_key,
                 escalation_id=escalation_id,
                 attempts=attempts_done,
+                chat_trace_id=prop["chat_trace_id"], approval_trace_id=trace_id,
                 replayed=False,
                 trace_id=trace_id,
                 state_version=state_version,

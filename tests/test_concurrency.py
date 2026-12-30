@@ -8,6 +8,7 @@ from pathlib import Path
 from app.config import Settings
 from app.db import open_connection
 from app.execution import ProposalConflictError, approve_proposal, create_proposal, reject_proposal
+from app.tools import sync_conversation_intent
 from app.policy import evaluate_order
 
 
@@ -18,8 +19,9 @@ def test_20_concurrent_approvals_produce_exactly_one_refund(seeded_db: Path, set
     finally:
         conn.close()
     assert dec is not None
+    intent = sync_conversation_intent(seeded_db, f"Refund {dec.order_id}", trace_id="tr_setup")
     prop = create_proposal(
-        seeded_db, dec, chaos_mode=False, intent_version=0, settings=settings, trace_id="tr_conc_stage"
+        seeded_db, dec, chaos_mode=False, intent_version=intent["intent_version"], settings=settings, trace_id="tr_conc_stage"
     )
 
     def _worker(i: int):
@@ -53,8 +55,9 @@ def test_approve_vs_reject_race_is_mutually_exclusive(seeded_db: Path, settings:
         dec = evaluate_order(conn, "ORD-1002", "CHANGE_OF_MIND", as_of=settings.app_today)
     finally:
         conn.close()
+    intent = sync_conversation_intent(seeded_db, f"Refund {dec.order_id}", trace_id="tr_setup")
     prop = create_proposal(
-        seeded_db, dec, chaos_mode=False, intent_version=0, settings=settings, trace_id="tr_race_stage"
+        seeded_db, dec, chaos_mode=False, intent_version=intent["intent_version"], settings=settings, trace_id="tr_race_stage"
     )
 
     def _do_approve():

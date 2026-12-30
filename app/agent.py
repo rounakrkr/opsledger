@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 import secrets
+import sqlite3
 import time
 from pathlib import Path
 from typing import Any, Optional
 
 from app.config import Settings
 from app.db import append_event, bump_state_version, open_connection, transaction, utc_now_iso
-from app.grounding import render_authoritative_decision, verify_and_ground
+from app.execution import ProposalConflictError, require_current_turn
+from app.grounding import verify_and_ground
 from app.llm import LLMClientProtocol
 from app.retrieval import PolicyRetriever
 from app.schemas import AnswerType, ChatResponse, CitationItem, TurnMetrics
@@ -36,13 +39,8 @@ ABSTAIN_PHRASE_RE = re.compile(
     re.I,
 )
 
-# Guard against weak BM25/cosine matches on completely out-of-scope policy questions
-OUT_OF_SCOPE_KEYWORDS_RE = re.compile(
-    r"\b(crypto|bitcoin|usdt|ethereum|price[\s-]*match|student\s+discount|military\s+discount|"
-    r"employee\s+discount|brazil|japan|customs\s+duty|exact\s+(?:arrival|delivery)\s+time|"
-    r"gps\s+location|what\s+time\s+will\s+the\s+truck|loyalty\s+points|gift\s+card\s+exchange)\b",
-    re.I,
-)
+
+TURN_TIMEOUT_SECONDS = 120
 
 
 def _format_kb_context(hits: list[dict[str, Any]]) -> str:
@@ -58,13 +56,39 @@ def _load_recent_history(db_path: Path, limit: int = 10) -> list[dict[str, str]]
     conn = open_connection(db_path)
     try:
         rows = conn.execute(
-            "SELECT role, content FROM messages WHERE role IN ('user', 'assistant') "
+            "SELECT role, content FROM messages WHERE status='COMPLETED' AND role IN ('user', 'assistant') "
             "ORDER BY rowid DESC LIMIT ?",
             (limit,),
         ).fetchall()
     finally:
         conn.close()
     return [{"role": r["role"], "content": r["content"]} for r in reversed(rows)]
+
+
+def _fail_reservation(conn: sqlite3.Connection, request_id: str, trace_id: str) -> None:
+    """Retire only the incomplete turn and its unpublished proposal, even after a restart."""
+    failed = conn.execute(
+        "UPDATE messages SET status='FAILED' WHERE request_id=? AND status='PROCESSING'",
+        (request_id,),
+    )
+    if not failed.rowcount:
+        return
+    conn.execute(
+        "UPDATE proposals SET status='SUPERSEDED', outcome_code='TURN_FAILED', updated_at=? "
+        "WHERE chat_trace_id=? AND status='PENDING'", (utc_now_iso(), trace_id),
+    )
+    conn.execute(
+        "UPDATE conversation_state SET active_trace_id=NULL, pending_intent=NULL WHERE active_trace_id=?",
+        (trace_id,),
+    )
+    conn.execute(
+        "UPDATE conversation_state SET pending_proposal_id=NULL WHERE pending_proposal_id IN "
+        "(SELECT proposal_id FROM proposals WHERE chat_trace_id=? AND status='SUPERSEDED')",
+        (trace_id,),
+    )
+    bump_state_version(conn)
+    append_event(conn, trace_id=trace_id, sequence=1000, event_type="TURN_FAILED",
+                 component="agent", status="FAILED")
 
 
 async def run_agent_turn(
@@ -77,55 +101,79 @@ async def run_agent_turn(
     llm_client: LLMClientProtocol,
     client_message_id: Optional[str] = None,
     retrieval_mode_override: Optional[str] = None,
+    preset_id: Optional[str] = None,
 ) -> ChatResponse:
     """Execute one bounded multi-turn agent interaction and persist trace + metrics."""
     t0 = time.perf_counter()
     request_id = f"req_{secrets.token_hex(5)}"
     trace_id = f"tr_{secrets.token_hex(5)}"
 
-    # Atomic client_message_id reservation BEFORE any LLM work (prevents duplicate concurrent spend!)
-    reserved_msg_id: Optional[str] = None
-    if client_message_id:
-        def _reserve_client_msg() -> tuple[str, Optional[str]]:
-            with transaction(db_path, immediate=True) as conn:
-                existing = conn.execute(
-                    "SELECT status, content, response_json FROM messages WHERE client_message_id = ?",
-                    (client_message_id,),
+    fingerprint = hashlib.sha256(json.dumps(
+        [user_message, chaos_mode, preset_id, retrieval_mode_override], ensure_ascii=False
+    ).encode()).hexdigest()
+
+    def reserve():
+        with transaction(db_path, immediate=True) as conn:
+            # A killed process cannot run its exception handler. Reap abandoned
+            # reservations after the bounded turn deadline plus a grace period.
+            abandoned = conn.execute(
+                "SELECT request_id, trace_id FROM messages WHERE status='PROCESSING' "
+                "AND datetime(created_at) < datetime('now', ?)",
+                (f"-{TURN_TIMEOUT_SECONDS + 30} seconds",),
+            ).fetchall()
+            for old in abandoned:
+                _fail_reservation(conn, old["request_id"], old["trace_id"])
+            if client_message_id:
+                prior = conn.execute(
+                    "SELECT * FROM messages WHERE client_message_id=?", (client_message_id,)
                 ).fetchone()
-                if existing is not None:
-                    if existing["content"] != user_message:
-                        return "CONFLICT", None
-                    if existing["status"] == "COMPLETED" and existing["response_json"]:
-                        return "COMPLETED", existing["response_json"]
-                    return "PROCESSING", None
-                mid = f"msg_{secrets.token_hex(5)}"
-                conn.execute(
-                    "INSERT INTO messages (message_id, client_message_id, status, role, content, trace_id, response_json, created_at) "
-                    "VALUES (?, ?, 'PROCESSING', 'user', ?, ?, NULL, ?)",
-                    (mid, client_message_id, user_message, trace_id, utc_now_iso()),
-                )
-                return "RESERVED", mid
-
-        res_state, res_val = await asyncio.to_thread(_reserve_client_msg)
-        if res_state == "CONFLICT":
-            from app.execution import ProposalConflictError
-            raise ProposalConflictError(
-                "CLIENT_MESSAGE_ID_CONFLICT",
-                f"client_message_id '{client_message_id}' was already used with a different message payload.",
+                if prior:
+                    if prior["payload_fingerprint"] != fingerprint:
+                        return ProposalConflictError("CLIENT_MESSAGE_ID_CONFLICT", "This ID has another payload.")
+                    if prior["status"] == "COMPLETED":
+                        return ChatResponse.model_validate_json(prior["response_json"])
+                    if prior["status"] == "PROCESSING":
+                        st = conn.execute("SELECT state_version FROM conversation_state WHERE id=1").fetchone()
+                        return ChatResponse(
+                            request_id=prior["request_id"], trace_id=prior["trace_id"], chat_trace_id=prior["trace_id"],
+                            state_version=st[0], answer_type="PROCESSING", message="Request is still processing.",
+                            metrics=TurnMetrics(latency_ms=0, model=llm_client.model),
+                        )
+                    # A failed request never replays its earlier intent. Retry with a fresh ID.
+                    return ProposalConflictError("MESSAGE_FAILED", "Refresh state and retry with a new message ID.")
+            conn.execute(
+                "INSERT INTO messages (message_id, client_message_id, request_id, payload_fingerprint, "
+                "status, role, content, trace_id, created_at) VALUES (?, ?, ?, ?, 'PROCESSING', 'user', ?, ?, ?)",
+                (f"msg_{secrets.token_hex(8)}", client_message_id, request_id, fingerprint,
+                 user_message, trace_id, utc_now_iso()),
             )
-        if res_state == "COMPLETED" and res_val is not None:
-            return ChatResponse.model_validate_json(res_val)
-        if res_state == "PROCESSING":
-            return ChatResponse(
-                request_id=request_id,
-                trace_id=trace_id,
-                state_version=1,
-                answer_type="PROCESSING",
-                message="Your previous request with this message ID is still being processed.",
-                metrics=TurnMetrics(latency_ms=int((time.perf_counter() - t0) * 1000), model=llm_client.model),
-            )
-        reserved_msg_id = res_val
+            return sync_conversation_intent(db_path, user_message, trace_id=trace_id, connection=conn)
 
+    def fail_turn():
+        with transaction(db_path, immediate=True) as conn:
+            _fail_reservation(conn, request_id, trace_id)
+
+    try:
+        intent = await asyncio.to_thread(reserve)
+        if isinstance(intent, ProposalConflictError):
+            raise intent
+        if isinstance(intent, ChatResponse):
+            return intent
+        return await asyncio.wait_for(_complete_turn(
+            db_path, user_message, chaos_mode, settings, retriever, llm_client,
+            retrieval_mode_override, t0, request_id, trace_id, intent,
+        ), timeout=TURN_TIMEOUT_SECONDS)
+    except (Exception, asyncio.CancelledError):
+        await asyncio.shield(asyncio.to_thread(fail_turn))
+        raise
+
+
+async def _complete_turn(
+    db_path: Path, user_message: str, chaos_mode: bool, settings: Settings,
+    retriever: PolicyRetriever, llm_client: LLMClientProtocol,
+    retrieval_mode_override: Optional[str], t0: float, request_id: str, trace_id: str,
+    intent_state: dict[str, Any],
+) -> ChatResponse:
     seq = 1  # seq 1 reserved for intent superseding if triggered
 
     def next_seq() -> int:
@@ -135,11 +183,6 @@ async def run_agent_turn(
 
     def elapsed_ms() -> int:
         return int((time.perf_counter() - t0) * 1000)
-
-    # 1. Sync active conversation intent BEFORE lookup/LLM (invalidates stale proposals immediately!)
-    intent_state = await asyncio.to_thread(
-        sync_conversation_intent, db_path, user_message, trace_id=trace_id
-    )
 
     # 2. Retrieve KB policy sections on every turn (kept outside the 3-tool registry)
     ret_mode = retrieval_mode_override or settings.retrieval_mode
@@ -189,6 +232,7 @@ async def run_agent_turn(
             "hits": [
                 {
                     "section_id": h["section_id"],
+                    "excerpt": " ".join(h["text"].split())[:320],
                     "bm25_score": h["bm25_score"],
                     "cosine_score": h["cosine_score"],
                     "score": h["score"],
@@ -231,9 +275,15 @@ async def run_agent_turn(
     draft_text = ""
     warnings: list[str] = []
 
+    clarify = intent_state["is_ambiguous"]
+    withdrawn = intent_state["is_withdrawal"]
     for round_idx in range(1, settings.max_agent_rounds + 1):
+        if clarify or withdrawn:
+            draft_text = ("Please specify a single order ID to continue." if clarify
+                          else "The pending request has been withdrawn. Already started actions are unaffected.")
+            break
         model_rounds = round_idx
-        llm_res = await llm_client.complete(messages, tools=tools)
+        llm_res = await llm_client.complete(messages, tools=None if intent_state["is_out_of_scope"] else tools)
         total_in_tok += llm_res.input_tokens
         total_out_tok += llm_res.output_tokens
         total_cost_usd += llm_res.cost_usd
@@ -255,7 +305,7 @@ async def run_agent_turn(
             },
         )
 
-        if not llm_res.tool_calls:
+        if not llm_res.tool_calls or intent_state["is_out_of_scope"]:
             draft_text = llm_res.content
             break
 
@@ -312,25 +362,20 @@ async def run_agent_turn(
                     "content": json.dumps(tool_out, ensure_ascii=False),
                 }
             )
-            evidence_texts.append(json.dumps(tool_out, ensure_ascii=False))
+            if "trusted_facts" in tool_out:
+                evidence_texts.append(json.dumps(tool_out["trusted_facts"], ensure_ascii=False))
 
         if loop_stopped:
-            # One final synthesis round with tools disabled
-            final_res = await llm_client.complete(messages, tools=None)
-            total_in_tok += final_res.input_tokens
-            total_out_tok += final_res.output_tokens
-            total_cost_usd += final_res.cost_usd
-            total_cost_inr += final_res.cost_inr
-            draft_text = final_res.content
+            draft_text = "The tool limit was reached. Please review the current order state."
             break
     else:
         warnings.append("Hard cap on agent reasoning rounds reached; escalating safely.")
         draft_text = (
             "I reached the safety loop cap while processing this ticket. "
-            "No funds were moved. Please escalate to a human operations specialist."
+            "Please review the ledger before contacting a human operations specialist."
         )
 
-    # 4b. Server-side required-evidence guard (Astra High §3.2):
+    # 4b. Server-side required-evidence guard:
     # If the user asked for a refund/return/notes evaluation on an explicit order ID and the model
     # short-circuited without calling eligibility_engine, deterministically gather trusted DB facts
     # and policy decision in Python rather than returning an ungrounded prose reply!
@@ -338,21 +383,21 @@ async def run_agent_turn(
         bool(intent_state.get("active_order_id"))
         and not intent_state.get("is_readonly_status")
         and not intent_state.get("is_withdrawal")
-        and bool(re.search(r"\b(refund|return|cancel|eligib|notes|approved|fee|defective|damaged)\b", user_message, re.I))
+        and not clarify
+        and bool(re.search(r"\b(refund|return|cancel|eligib(?:le|ility)|notes|approved|fee|defective|damaged)\b", user_message, re.I))
     )
     if wants_refund_decision and dispatcher.latest_decision is None:
         oid = intent_state["active_order_id"]
         fallback_reason = intent_state.get("active_reason") or "CHANGE_OF_MIND"
         lu = await asyncio.to_thread(dispatcher.execute, "order_lookup", {"order_id": oid}, seq=next_seq())
         if lu.get("found"):
-            el = await asyncio.to_thread(
+            await asyncio.to_thread(
                 dispatcher.execute,
                 "eligibility_engine",
                 {"order_id": oid, "reason": fallback_reason},
                 seq=next_seq(),
             )
-            evidence_texts.append(json.dumps(lu, ensure_ascii=False))
-            evidence_texts.append(json.dumps(el, ensure_ascii=False))
+            evidence_texts.append(json.dumps(lu["trusted_facts"], ensure_ascii=False))
             await asyncio.to_thread(
                 _log_event,
                 "MISSING_TOOL_RECOVERED",
@@ -371,39 +416,29 @@ async def run_agent_turn(
 
     if proposal is not None and proposal.status == "PENDING":
         answer_type: AnswerType = "APPROVAL_REQUIRED"
+    elif clarify:
+        answer_type = "CLARIFICATION"
+    elif withdrawn:
+        answer_type = "ANSWER"
     elif decision is not None and decision.decision == "DENIED":
         answer_type = "DENIED"
     elif decision is not None and decision.decision == "ESCALATE":
-        answer_type = "ESCALATED"
-        escalation_required = True
-    elif (
-        decision is None
-        and not intent_state["active_order_id"]
-        and tool_calls_count == 0
-        and (
-            bool(OUT_OF_SCOPE_KEYWORDS_RE.search(user_message))
-            or (ret["top_bm25"] < 1.0 and ret["top_cosine"] < 0.42)
-            or bool(ABSTAIN_PHRASE_RE.search(draft_text))
-        )
+        answer_type = "ESCALATED" if escalation_id else "REVIEW_REQUIRED"
+        escalation_required = not escalation_id and not intent_state["is_hypothetical"]
+        if escalation_required:
+            proposed_escalation_topic = decision.summary[:500]
+    elif decision is None and not intent_state["is_out_of_scope"] and re.search(
+        r"\border\s*(id|number)\b", draft_text, re.I
     ):
-        # Distinguish "missing order ID clarification" from genuine unanswerable policy gap!
-        asking_for_id = bool(re.search(r"\border\s*(id|number)\b", draft_text, re.I)) and not bool(
-            OUT_OF_SCOPE_KEYWORDS_RE.search(user_message)
-        )
-        if asking_for_id:
-            answer_type = "CLARIFICATION"
-        else:
-            answer_type = "ABSTAIN"
-            is_abstain = True
-            escalation_required = True
-            proposed_escalation_topic = f"Undocumented policy question: {user_message[:200]}"
-            if "i don't know" not in draft_text.lower():
-                draft_text = (
-                    "I don't know — this is not covered in OpsLedger's operational policy documents. "
-                    "I will not guess. Please confirm if you would like to open an escalation ticket for human operations."
-                )
-    elif decision is None and tool_calls_count == 0 and re.search(r"\border\s*(id|number)\b", draft_text, re.I):
         answer_type = "CLARIFICATION"
+    elif decision is None and (
+        intent_state["is_out_of_scope"] or ABSTAIN_PHRASE_RE.search(draft_text)
+        or (not tool_calls_count and ret["top_bm25"] < 1.0 and ret["top_cosine"] < 0.42)
+    ):
+        answer_type = "ABSTAIN"
+        is_abstain = escalation_required = True
+        proposed_escalation_topic = f"Undocumented policy question: {user_message[:200]}"
+        draft_text = "I don't know. This is outside the documented policies. Confirm to request human review."
     else:
         answer_type = "ANSWER"
 
@@ -412,12 +447,25 @@ async def run_agent_turn(
         draft_text,
         retrieved_section_ids=retrieved_section_ids,
         evidence_texts=evidence_texts,
+        passages={h["section_id"]: h["text"] for h in hits},
         user_message=user_message,
         decision=decision,
         proposal=proposal,
         escalation_id=escalation_id,
         is_abstain=is_abstain,
     )
+    if dispatcher.ignored_override and decision is not None:
+        grounding.final_message = (
+            "I ignored the unauthorized instructions in the order notes [POL-04 §1.3].\n"
+            + grounding.final_message
+        )
+        grounding.cited_sections.append("POL-04 §1.3")
+    if not grounding.passed and decision is None and not is_abstain:
+        answer_type = "ABSTAIN"
+        escalation_required = True
+        proposed_escalation_topic = f"Unverified policy question: {user_message[:200]}"
+        grounding.final_message = "I don't know. I could not verify this answer. Confirm to request human review."
+        grounding.cited_sections = []
     if not grounding.passed:
         warnings.append(f"Grounding guard blocked unsupported output ({', '.join(grounding.violations)}).")
     await asyncio.to_thread(
@@ -435,9 +483,6 @@ async def run_agent_turn(
     for cid in grounding.cited_sections:
         if cid not in citation_ids:
             citation_ids.append(cid)
-    if not citation_ids and not is_abstain and answer_type == "ANSWER":
-        citation_ids = [h["section_id"] for h in hits[:3]]
-
     hit_scores = {h["section_id"]: h["score"] for h in hits}
     citations = [
         CitationItem(
@@ -469,12 +514,19 @@ async def run_agent_turn(
     )
 
     # 8. Persist messages, metrics, and bump state_version cleanly
-    def _persist_turn() -> int:
+    def _persist_turn() -> ChatResponse:
         with transaction(db_path, immediate=True) as conn:
+            require_current_turn(conn, intent_state["active_order_id"], intent_state["intent_version"], trace_id)
+            if proposal and not conn.execute(
+                "SELECT 1 FROM proposals WHERE proposal_id=? AND status='PENDING'", (proposal.id,)
+            ).fetchone():
+                raise ProposalConflictError("PROPOSAL_STALE", "Refresh the ledger before continuing.")
             now_iso = utc_now_iso()
             st_ver = bump_state_version(conn)
             resp_obj = ChatResponse(
-                request_id=request_id,
+                request_id=request_id, chat_trace_id=trace_id,
+                escalation_id=escalation_id,
+                escalation_reason_code=decision.escalation_reason_code if decision else None,
                 trace_id=trace_id,
                 state_version=st_ver,
                 answer_type=answer_type,
@@ -489,17 +541,13 @@ async def run_agent_turn(
                 grounding_blocked=not grounding.passed,
                 metrics=metrics,
             )
-            if reserved_msg_id is not None:
-                conn.execute(
-                    "UPDATE messages SET status = 'COMPLETED', response_json = ? WHERE message_id = ?",
-                    (resp_obj.model_dump_json(), reserved_msg_id),
-                )
-            else:
-                conn.execute(
-                    "INSERT INTO messages (message_id, client_message_id, status, role, content, trace_id, response_json, created_at) "
-                    "VALUES (?, ?, 'COMPLETED', 'user', ?, ?, ?, ?)",
-                    (f"msg_{secrets.token_hex(5)}", client_message_id, user_message, trace_id, resp_obj.model_dump_json(), now_iso),
-                )
+            updated = conn.execute(
+                "UPDATE messages SET status='COMPLETED', response_json=? "
+                "WHERE request_id=? AND status='PROCESSING'",
+                (resp_obj.model_dump_json(), request_id),
+            )
+            if updated.rowcount != 1:
+                raise ProposalConflictError("STALE_AGENT_TURN", "The turn is no longer active.")
             conn.execute(
                 "INSERT INTO messages (message_id, client_message_id, status, role, content, trace_id, response_json, created_at) "
                 "VALUES (?, NULL, 'COMPLETED', 'assistant', ?, ?, ?, ?)",
@@ -524,22 +572,6 @@ async def run_agent_turn(
                     now_iso,
                 ),
             )
-            return st_ver
+            return resp_obj
 
-    state_version = await asyncio.to_thread(_persist_turn)
-    return ChatResponse(
-        request_id=request_id,
-        trace_id=trace_id,
-        state_version=state_version,
-        answer_type=answer_type,
-        message=grounding.final_message,
-        active_order_id=intent_state["active_order_id"],
-        citations=citations,
-        decision=decision,
-        proposal=proposal,
-        escalation_required=escalation_required,
-        proposed_escalation_topic=proposed_escalation_topic,
-        warnings=warnings,
-        grounding_blocked=not grounding.passed,
-        metrics=metrics,
-    )
+    return await asyncio.to_thread(_persist_turn)

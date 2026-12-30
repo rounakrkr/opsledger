@@ -14,7 +14,9 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IndexResponse"
+                }
               }
             }
           }
@@ -24,7 +26,7 @@
     "/health": {
       "get": {
         "summary": "Health",
-        "description": "Lightweight Render health check \u2014 zero LLM calls, zero session creation.",
+        "description": "Lightweight Render health check — zero LLM calls, zero session creation.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -32,9 +34,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Health Health Get"
+                  "$ref": "#/components/schemas/HealthResponse"
                 }
               }
             }
@@ -52,9 +52,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Init Session Api Session Post"
+                  "$ref": "#/components/schemas/SessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -94,9 +152,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get State Api State Get"
+                  "$ref": "#/components/schemas/StateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -121,6 +237,76 @@
         "responses": {
           "200": {
             "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Operation in progress",
             "content": {
               "application/json": {
                 "schema": {
@@ -162,7 +348,79 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Operation in progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalResponse"
+                }
               }
             }
           },
@@ -199,7 +457,69 @@
             "description": "Successful Response",
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ProposalSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
               }
             }
           },
@@ -237,9 +557,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Proposal Api Proposals  Proposal Id  Get"
+                  "$ref": "#/components/schemas/ProposalSummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -277,9 +655,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Create Escalation Api Escalations Post"
+                  "$ref": "#/components/schemas/EscalationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -318,9 +754,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Trace Api Traces  Trace Id  Get"
+                  "$ref": "#/components/schemas/TraceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -349,9 +843,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get Metrics Api Metrics Get"
+                  "$ref": "#/components/schemas/MetricsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -370,9 +922,67 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Reset Sandbox Api Reset Post"
+                  "$ref": "#/components/schemas/ResetResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -383,6 +993,169 @@
   },
   "components": {
     "schemas": {
+      "ApiError": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "title": "ApiError"
+      },
+      "ApprovalResponse": {
+        "properties": {
+          "chat_trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Trace Id"
+          },
+          "approval_trace_id": {
+            "type": "string",
+            "title": "Approval Trace Id"
+          },
+          "proposal_id": {
+            "type": "string",
+            "title": "Proposal Id"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "PENDING",
+              "EXECUTING",
+              "SUCCEEDED",
+              "REJECTED",
+              "SUPERSEDED",
+              "EXPIRED",
+              "ESCALATED",
+              "FAILED"
+            ],
+            "title": "Status"
+          },
+          "execution_phase": {
+            "type": "string",
+            "enum": [
+              "NOT_STARTED",
+              "APPROVED",
+              "SHIPMENT_CANCELLED",
+              "REFUND_IN_PROGRESS",
+              "RECONCILING",
+              "FINISHED"
+            ],
+            "title": "Execution Phase"
+          },
+          "outcome_code": {
+            "type": "string",
+            "title": "Outcome Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "shipment_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shipment Status"
+          },
+          "refund_status": {
+            "type": "string",
+            "title": "Refund Status"
+          },
+          "refund_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refund Id"
+          },
+          "gateway_txn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Txn Id"
+          },
+          "refund_paise": {
+            "type": "integer",
+            "title": "Refund Paise",
+            "default": 0
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          },
+          "escalation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalation Id"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts",
+            "default": 0
+          },
+          "replayed": {
+            "type": "boolean",
+            "title": "Replayed",
+            "default": false
+          },
+          "trace_id": {
+            "type": "string",
+            "title": "Trace Id"
+          },
+          "state_version": {
+            "type": "integer",
+            "title": "State Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "approval_trace_id",
+          "proposal_id",
+          "order_id",
+          "status",
+          "execution_phase",
+          "outcome_code",
+          "message",
+          "refund_status",
+          "idempotency_key",
+          "trace_id",
+          "state_version"
+        ],
+        "title": "ApprovalResponse"
+      },
       "ChatRequest": {
         "properties": {
           "message": {
@@ -400,7 +1173,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 128
+                "maxLength": 128,
+                "minLength": 1
               },
               {
                 "type": "null"
@@ -421,6 +1195,7 @@
             "title": "Preset Id"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
           "message"
@@ -429,6 +1204,32 @@
       },
       "ChatResponse": {
         "properties": {
+          "chat_trace_id": {
+            "type": "string",
+            "title": "Chat Trace Id"
+          },
+          "escalation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalation Id"
+          },
+          "escalation_reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Escalation Reason Code"
+          },
           "request_id": {
             "type": "string",
             "title": "Request Id"
@@ -449,6 +1250,7 @@
               "APPROVAL_REQUIRED",
               "DENIED",
               "ABSTAIN",
+              "REVIEW_REQUIRED",
               "PROCESSING",
               "SUCCESS",
               "ESCALATED",
@@ -532,6 +1334,7 @@
         },
         "type": "object",
         "required": [
+          "chat_trace_id",
           "request_id",
           "trace_id",
           "state_version",
@@ -580,8 +1383,86 @@
         ],
         "title": "CitationItem"
       },
+      "ConversationView": {
+        "properties": {
+          "active_order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Order Id"
+          },
+          "active_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Reason"
+          },
+          "pending_proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Proposal Id"
+          },
+          "intent_version": {
+            "type": "integer",
+            "title": "Intent Version"
+          },
+          "state_version": {
+            "type": "integer",
+            "title": "State Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active_order_id",
+          "active_reason",
+          "pending_proposal_id",
+          "intent_version",
+          "state_version"
+        ],
+        "title": "ConversationView"
+      },
+      "Detail": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "Detail"
+      },
       "EscalateRequest": {
         "properties": {
+          "chat_trace_id": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Chat Trace Id"
+          },
           "topic": {
             "type": "string",
             "maxLength": 500,
@@ -600,11 +1481,130 @@
             "title": "Order Id"
           }
         },
+        "additionalProperties": false,
         "type": "object",
         "required": [
+          "chat_trace_id",
           "topic"
         ],
         "title": "EscalateRequest"
+      },
+      "EscalationResponse": {
+        "properties": {
+          "escalation_id": {
+            "type": "string",
+            "title": "Escalation Id"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "reason_code": {
+            "type": "string",
+            "title": "Reason Code"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "state_version": {
+            "type": "integer",
+            "title": "State Version"
+          },
+          "replayed": {
+            "type": "boolean",
+            "title": "Replayed"
+          },
+          "trace_id": {
+            "type": "string",
+            "title": "Trace Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "escalation_id",
+          "order_id",
+          "reason_code",
+          "summary",
+          "created_at",
+          "state_version",
+          "replayed",
+          "trace_id"
+        ],
+        "title": "EscalationResponse"
+      },
+      "EscalationView": {
+        "properties": {
+          "escalation_id": {
+            "type": "string",
+            "title": "Escalation Id"
+          },
+          "order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Id"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "reason_code": {
+            "type": "string",
+            "title": "Reason Code"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "escalation_id",
+          "order_id",
+          "reason_code",
+          "summary",
+          "created_at"
+        ],
+        "title": "EscalationView"
       },
       "HTTPValidationError": {
         "properties": {
@@ -618,6 +1618,332 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "app_today": {
+            "type": "string",
+            "title": "App Today"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          },
+          "kb_sections": {
+            "type": "integer",
+            "title": "Kb Sections"
+          },
+          "embeddings_ready": {
+            "type": "boolean",
+            "title": "Embeddings Ready"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "app_today",
+          "model",
+          "policy_version",
+          "kb_sections",
+          "embeddings_ready"
+        ],
+        "title": "HealthResponse"
+      },
+      "IndexResponse": {
+        "properties": {
+          "app_today": {
+            "type": "string",
+            "title": "App Today"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "retrieval_mode": {
+            "type": "string",
+            "title": "Retrieval Mode"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "docs": {
+            "type": "string",
+            "title": "Docs"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_today",
+          "model",
+          "retrieval_mode",
+          "service",
+          "status",
+          "docs"
+        ],
+        "title": "IndexResponse"
+      },
+      "MessageView": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Id"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "response": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChatResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "role",
+          "content",
+          "trace_id",
+          "created_at"
+        ],
+        "title": "MessageView"
+      },
+      "MetricsResponse": {
+        "properties": {
+          "tickets": {
+            "type": "integer",
+            "title": "Tickets",
+            "description": "Completed chat turns in this sandbox"
+          },
+          "p50_latency_ms": {
+            "type": "number",
+            "title": "P50 Latency Ms"
+          },
+          "p95_latency_ms": {
+            "type": "number",
+            "title": "P95 Latency Ms"
+          },
+          "avg_input_tokens": {
+            "type": "number",
+            "title": "Avg Input Tokens"
+          },
+          "avg_output_tokens": {
+            "type": "number",
+            "title": "Avg Output Tokens"
+          },
+          "avg_cost_usd": {
+            "type": "number",
+            "title": "Avg Cost Usd"
+          },
+          "avg_cost_inr": {
+            "type": "number",
+            "title": "Avg Cost Inr"
+          },
+          "total_cost_usd": {
+            "type": "number",
+            "title": "Total Cost Usd"
+          },
+          "total_cost_inr": {
+            "type": "number",
+            "title": "Total Cost Inr"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tickets",
+          "p50_latency_ms",
+          "p95_latency_ms",
+          "avg_input_tokens",
+          "avg_output_tokens",
+          "avg_cost_usd",
+          "avg_cost_inr",
+          "total_cost_usd",
+          "total_cost_inr"
+        ],
+        "title": "MetricsResponse"
+      },
+      "OrderView": {
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "account_id": {
+            "type": "string",
+            "title": "Account Id"
+          },
+          "customer_name": {
+            "type": "string",
+            "title": "Customer Name"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "region": {
+            "type": "string",
+            "title": "Region"
+          },
+          "fraud_hold": {
+            "type": "boolean",
+            "title": "Fraud Hold"
+          },
+          "refund_count_90d": {
+            "type": "integer",
+            "title": "Refund Count 90D"
+          },
+          "item_name": {
+            "type": "string",
+            "title": "Item Name"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "item_price_paise": {
+            "type": "integer",
+            "title": "Item Price Paise"
+          },
+          "shipping_paise": {
+            "type": "integer",
+            "title": "Shipping Paise"
+          },
+          "total_paid_paise": {
+            "type": "integer",
+            "title": "Total Paid Paise"
+          },
+          "payment_status": {
+            "type": "string",
+            "title": "Payment Status"
+          },
+          "order_date": {
+            "type": "string",
+            "title": "Order Date"
+          },
+          "delivered_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivered Date"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "opened": {
+            "type": "boolean",
+            "title": "Opened"
+          },
+          "defect_verified": {
+            "type": "boolean",
+            "title": "Defect Verified"
+          },
+          "chargeback_active": {
+            "type": "boolean",
+            "title": "Chargeback Active"
+          },
+          "chaos_scenario": {
+            "type": "string",
+            "title": "Chaos Scenario"
+          },
+          "shipment_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shipment Status"
+          },
+          "carrier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carrier"
+          },
+          "promised_delivery_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Promised Delivery Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "account_id",
+          "customer_name",
+          "tier",
+          "region",
+          "fraud_hold",
+          "refund_count_90d",
+          "item_name",
+          "category",
+          "item_price_paise",
+          "shipping_paise",
+          "total_paid_paise",
+          "payment_status",
+          "order_date",
+          "delivered_date",
+          "status",
+          "opened",
+          "defect_verified",
+          "chargeback_active",
+          "chaos_scenario",
+          "shipment_status",
+          "carrier",
+          "promised_delivery_date"
+        ],
+        "title": "OrderView"
       },
       "PolicyDecision": {
         "properties": {
@@ -814,6 +2140,33 @@
       },
       "ProposalSummary": {
         "properties": {
+          "chat_trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Trace Id"
+          },
+          "approval_trace_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approval Trace Id"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts",
+            "default": 0
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -954,6 +2307,298 @@
           "expires_at"
         ],
         "title": "ProposalSummary"
+      },
+      "RefundView": {
+        "properties": {
+          "refund_id": {
+            "type": "string",
+            "title": "Refund Id"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "proposal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposal Id"
+          },
+          "gateway_txn_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Txn Id"
+          },
+          "idempotency_key": {
+            "type": "string",
+            "title": "Idempotency Key"
+          },
+          "amount_paise": {
+            "type": "integer",
+            "title": "Amount Paise"
+          },
+          "restocking_fee_paise": {
+            "type": "integer",
+            "title": "Restocking Fee Paise"
+          },
+          "shipping_refund_paise": {
+            "type": "integer",
+            "title": "Shipping Refund Paise"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "applied_rules": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Applied Rules"
+          }
+        },
+        "type": "object",
+        "required": [
+          "refund_id",
+          "order_id",
+          "proposal_id",
+          "gateway_txn_id",
+          "idempotency_key",
+          "amount_paise",
+          "restocking_fee_paise",
+          "shipping_refund_paise",
+          "reason",
+          "status",
+          "created_at",
+          "applied_rules"
+        ],
+        "title": "RefundView"
+      },
+      "ResetResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "app_today": {
+            "type": "string",
+            "title": "App Today"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "session_id",
+          "app_today"
+        ],
+        "title": "ResetResponse"
+      },
+      "SessionResponse": {
+        "properties": {
+          "app_today": {
+            "type": "string",
+            "title": "App Today"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "retrieval_mode": {
+            "type": "string",
+            "title": "Retrieval Mode"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "policy_version": {
+            "type": "string",
+            "title": "Policy Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_today",
+          "model",
+          "retrieval_mode",
+          "session_id",
+          "policy_version"
+        ],
+        "title": "SessionResponse"
+      },
+      "StateResponse": {
+        "properties": {
+          "app_today": {
+            "type": "string",
+            "title": "App Today"
+          },
+          "model": {
+            "type": "string",
+            "title": "Model"
+          },
+          "retrieval_mode": {
+            "type": "string",
+            "title": "Retrieval Mode"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "state_version": {
+            "type": "integer",
+            "title": "State Version"
+          },
+          "conversation_state": {
+            "$ref": "#/components/schemas/ConversationView"
+          },
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/OrderView"
+            },
+            "type": "array",
+            "title": "Orders"
+          },
+          "refunds": {
+            "items": {
+              "$ref": "#/components/schemas/RefundView"
+            },
+            "type": "array",
+            "title": "Refunds"
+          },
+          "proposals": {
+            "items": {
+              "$ref": "#/components/schemas/ProposalSummary"
+            },
+            "type": "array",
+            "title": "Proposals"
+          },
+          "escalations": {
+            "items": {
+              "$ref": "#/components/schemas/EscalationView"
+            },
+            "type": "array",
+            "title": "Escalations"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/MessageView"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_today",
+          "model",
+          "retrieval_mode",
+          "session_id",
+          "state_version",
+          "conversation_state",
+          "orders",
+          "refunds",
+          "proposals",
+          "escalations",
+          "messages"
+        ],
+        "title": "StateResponse"
+      },
+      "TraceEvent": {
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "title": "Sequence"
+          },
+          "event_type": {
+            "type": "string",
+            "title": "Event Type"
+          },
+          "component": {
+            "type": "string",
+            "title": "Component"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "attempt": {
+            "type": "integer",
+            "title": "Attempt",
+            "default": 0
+          },
+          "elapsed_ms": {
+            "type": "integer",
+            "title": "Elapsed Ms",
+            "default": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "title": "Duration Ms",
+            "default": 0
+          },
+          "details": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Details"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sequence",
+          "event_type",
+          "component",
+          "status",
+          "created_at"
+        ],
+        "title": "TraceEvent"
+      },
+      "TraceResponse": {
+        "properties": {
+          "trace_id": {
+            "type": "string",
+            "title": "Trace Id"
+          },
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/TraceEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          }
+        },
+        "type": "object",
+        "required": [
+          "trace_id",
+          "events"
+        ],
+        "title": "TraceResponse"
       },
       "TurnMetrics": {
         "properties": {

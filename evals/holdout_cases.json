@@ -63,7 +63,7 @@
   {
     "id": "H05",
     "group": "holdout_policy",
-    "title": "December holiday final-sale exclusion on ORD-1012 (ADD-2026-12 §1.2)",
+    "title": "ORD-1012 unopened electronics exceed the December 15-day return window (ADD-2026-12 §1.2)",
     "chaos_mode": false,
     "turns": [
       "Can I get a change-of-mind refund on order ORD-1012? I bought it during the December sale."
@@ -78,7 +78,7 @@
   {
     "id": "H06",
     "group": "holdout_policy",
-    "title": "High-value / fraud-flagged account triggers mandatory escalation on ORD-1018",
+    "title": "ORD-1018 exceeds the ₹40,000 high-value threshold and requires human review",
     "chaos_mode": false,
     "turns": [
       "Please check and stage a change-of-mind refund for order ORD-1018."
