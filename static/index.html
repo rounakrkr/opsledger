@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>OpsLedger: refund triage copilot</title>
+  <meta name="description" content="Deterministic support and refund triage with human approval and full execution traces.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2317263a'/%3E%3Cpath d='M7 10h18M7 16h18M7 22h11' stroke='%23eef3ef' stroke-width='2.5'/%3E%3Cpath d='M22 5v22' stroke='%23d0555f' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/app.js" type="module"></script>
+</head>
+<body>
+  <header class="masthead">
+    <h1>OpsLedger</h1>
+    <dl class="facts" id="facts" aria-label="Environment"></dl>
+    <div class="controls">
+      <label class="switch" title="Applies to future chat turns only">
+        <input type="checkbox" id="chaosToggle" role="switch">
+        <span class="track" aria-hidden="true"></span>
+        <span>Chaos mode</span>
+      </label>
+      <button type="button" class="btn" id="resetBtn">Reset sandbox</button>
+    </div>
+  </header>
+
+  <details class="telemetry" id="telemetry">
+    <summary id="metricsSummary">Per-chat-turn metrics</summary>
+    <dl id="metrics"></dl>
+  </details>
+
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <main class="workspace" id="workspace" data-view="chat">
+    <section class="desk" aria-label="Triage chat">
+      <nav class="presets" id="presets" aria-label="Test tickets"></nav>
+      <div class="thread" id="thread" aria-live="polite"></div>
+      <div class="pending" id="pendingBar" hidden></div>
+      <form class="composer" id="composer">
+        <label class="sr-only" for="messageInput">Message</label>
+        <textarea id="messageInput" rows="2" maxlength="1500" placeholder="Ask about an order, e.g. Where is ORD-1008?"></textarea>
+        <button type="submit" class="btn primary" id="sendBtn">Send</button>
+        <p class="composer-note" id="composerNote"></p>
+      </form>
+    </section>
+
+    <section class="book" aria-label="Live ledger">
+      <div class="book-head">
+        <div class="tabs" role="tablist" id="ledgerTabs">
+          <button type="button" role="tab" data-tab="orders" aria-selected="true">Orders <span></span></button>
+          <button type="button" role="tab" data-tab="refunds" aria-selected="false">Refunds <span></span></button>
+          <button type="button" role="tab" data-tab="escalations" aria-selected="false">Escalations <span></span></button>
+          <button type="button" role="tab" data-tab="proposals" aria-selected="false">Proposals <span></span></button>
+        </div>
+        <label class="sr-only" for="search">Search the ledger</label>
+        <input type="search" id="search" placeholder="Search order, customer, ID or status" autocomplete="off">
+      </div>
+      <div class="ledger" id="ledger" role="tabpanel"></div>
+    </section>
+  </main>
+
+  <nav class="viewswitch" id="viewSwitch" aria-label="Switch view">
+    <button type="button" data-view="chat" aria-pressed="true">Chat</button>
+    <button type="button" data-view="book" aria-pressed="false">Ledger</button>
+  </nav>
+
+  <dialog id="approveDialog" class="sheet" aria-labelledby="approveTitle"></dialog>
+
+  <dialog id="traceDialog" class="drawer" aria-labelledby="traceTitle">
+    <header class="drawer-head">
+      <h2 id="traceTitle">Execution trace</h2>
+      <button type="button" class="btn" id="traceClose">Close</button>
+    </header>
+    <div class="tabs" id="traceTabs" role="tablist"></div>
+    <div class="drawer-body" id="traceBody"></div>
+  </dialog>
+
+  <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
+  <noscript>OpsLedger needs JavaScript.</noscript>
+</body>
+</html>
