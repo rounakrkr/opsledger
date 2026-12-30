@@ -10,7 +10,7 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 
 | Verification | Result |
 |---|---|
-| Automated tests | **133/133 passed** |
+| Automated tests | **164/164 passed** |
 | Initial live evaluation | 13/15 |
 | Post-fix live evaluation | **15/15** |
 | Final post-audit live evaluation | **15/15** |
@@ -41,7 +41,7 @@ Inspect the applied and overridden rules. No refund should appear in the ledger 
 
 Enable **Chaos Mode** and send:
 
-> I changed my mind on ORD-9001. Please stage a refund.
+> Please stage a change-of-mind refund for order ORD-9001.
 
 Confirm the proposal and inspect the execution trace.
 
@@ -57,7 +57,7 @@ All attempts reuse `refund:ORD-9001`. The ledger should contain exactly one new 
 
 Keep Chaos Mode enabled and send:
 
-> Please cancel and refund my packed order ORD-9002.
+> Please cancel my packed order ORD-9002 and stage a refund for my approval.
 
 Review both planned actions before confirming.
 
@@ -218,6 +218,7 @@ flowchart TD
 ### Prerequisites
 
 - Python 3.10+
+- Node.js 18+ for the UI regression test (no npm install needed)
 - Git
 - An OpenAI-compatible provider key for live chat or live evaluations
 
@@ -254,15 +255,16 @@ python -m pip install -r requirements.txt
 pytest -q
 ```
 
-**Verified result: 133 passed.**
+**164 tests passed.**
 
 | Coverage | Tests |
 |---|---:|
 | Core policy, tools, grounding, execution, concurrency and hardening | 58 |
 | [Adversarial audit regressions](tests/test_audit_regressions.py) | 75 |
-| **Total** | **133** |
+| [Staging, conversation, grounding and UI regressions](tests/test_redteam.py) | 31 |
+| **Total** | **164** |
 
-Verified on Python 3.10.11. Offline replay tests run with outbound provider calls blocked.
+The full suite ran on Python 3.12.16 and Node.js 24.24.0. Offline replay tests run with outbound provider calls blocked.
 
 ### Run the evaluation suite without an API key
 
@@ -367,7 +369,8 @@ Offline latency excludes live model and embedding requests. The replay report se
 | [`41f1918`](https://github.com/rounakrkr/opsledger/commit/41f1918) | Original backend and unedited 13/15 live baseline |
 | [`7272e72`](https://github.com/rounakrkr/opsledger/commit/7272e72) | Post-fix live evaluation, holdout, model ablation and retrieval benchmark |
 | [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Core hardening, concurrency/fencing fixes and network-free replay |
-| Latest (`main`) | Post-audit fixes, 133 passing tests, fresh 15/15 live run and refreshed offline replay cassettes |
+| [`b673a6b`](https://github.com/rounakrkr/opsledger/commit/b673a6b) | Snapshot containing the previous 133 tests, 15/15 live run and refreshed offline replay cassettes |
+| Latest (`main`) | 164 passing tests and 15/15 offline replay after the staging and UI fixes. Live results above predate these changes. |
 
 The historical `initial_live_run.json` baseline remains strictly unchanged.
 

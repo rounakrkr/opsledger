@@ -53,7 +53,8 @@ function fold(label,...nodes) {
 }
 const fmt = new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR'});
 const money = n => n == null ? '—' : fmt.format(n/100);
-const nice = s => String(s || '').toLowerCase().replaceAll('_',' ').replace(/^./,c=>c.toUpperCase())
+const nice = s => s==='CANCELLED_REFUND_ESCALATED' ? 'Cancelled · Refund escalated' :
+  String(s || '').toLowerCase().replaceAll('_',' ').replace(/^./,c=>c.toUpperCase())
   .replace(/^(kb|llm|http|api)\b/i,x=>x.toUpperCase());
 const time = s => new Date(s).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'});
 const latency = n => n >= 1000 ? (n/1000).toFixed(2)+' s' : Math.round(n)+' ms';
@@ -530,7 +531,7 @@ function proposalResult(p) {
   const failed=p.status==='ESCALATED';
   const receipt=div('block receipt '+(failed?'warn':'ok'),
     div('tagline',icon(failed?'warning':'check'),strong(failed?(p.outcome_code==='CANCELLED_REFUND_ESCALATED'?'Shipment cancelled · Refund unconfirmed':'Refund unconfirmed'):'Refund completed')),
-    div('inline',mono(p.order_id),mono(p.outcome_code)),
+    div('inline',mono(p.order_id),mono(nice(p.outcome_code))),
     sagaForProposal(p,'receipt'),
     div('totals',div('',span('muted','Proposed'),strong(money(p.refund_paise))),
       div('',span('muted','Settled'),strong(money(refund?.amount_paise??result?.refund_paise??(failed?0:null))))),
@@ -556,7 +557,7 @@ function review(id) {
     div('blast-cell'+(compound?' warn-cell':''),span('blast-lbl','Shipment impact'),
       strong(compound?'Cancel shipment':'No shipment change'),
       span('blast-sub',compound?'Irreversible before payment':'Merchandise / order only')),
-    div('blast-cell',span('blast-lbl','Idempotency key'),mono(p.idempotency_key),span('blast-sub','Single-charge guarantee')),
+    div('blast-cell',span('blast-lbl','Idempotency key'),mono(p.idempotency_key),span('blast-sub','Duplicate refund protection')),
     div('blast-cell',span('blast-lbl','Frozen snapshot'),
       strong(p.chaos_mode?'Chaos ON':'Chaos OFF'),
       span('blast-sub',(o?.item_name||p.order_id).slice(0,34))));
@@ -566,7 +567,8 @@ function review(id) {
     sagaForProposal(p,'preview'),
     compound?div('block warn',div('tagline',icon('warning'),strong('Irreversible compound action')),
       'The shipment cancels first and commits independently. If the payment gateway fails after retries, the cancellation stays in effect and an escalation ticket opens automatically.'):document.createDocumentFragment(),
-    rules(p),line('Proposal',mono(p.id)),line('Expires',new Date(p.expires_at).toLocaleString()));
+    rules(p),line('Proposal',mono(p.id)),line('Frozen policy date',state.app_today),
+    line('Proposal expires',new Date(p.expires_at).toLocaleString(undefined,{timeZoneName:'short'})));
   const chat=state.messages.find(m=>m.response?.proposal?.id===id)?.response;
   if(chat?.message.startsWith('I ignored the policy override request.')){
     body.firstElementChild.after(div('warning',icon('shield'),chat.message.split('\n')[0]));
@@ -579,7 +581,8 @@ function renderTurn(c){
   const p=prop(c.proposal?.id),d=c.decision;
   const box=div('answer',div('inline',icon('stars'),strong('Copilot'),pill(c.answer_type,c.answer_type==='APPROVAL_REQUIRED'?'Proposal':nice(c.answer_type))));
   box.id='turn-'+c.chat_trace_id;
-  const text=el('p','prose',plain(c.message));
+  const message=c.message.replaceAll('CANCELLED_REFUND_ESCALATED',nice('CANCELLED_REFUND_ESCALATED'));
+  const text=el('p','prose',plain(message));
   if(d){
     const question=state.messages.find(m=>m.role==='user'&&m.trace_id===c.chat_trace_id);
     if(presets.some(s=>s.category==='abstain'&&s.prompt===question?.content)){
@@ -598,19 +601,28 @@ function renderTurn(c){
     summary.append(rules(d),fold('Original response',text));box.append(summary);
   } else box.append(text);
   if(c.citations?.length)box.append(fold('Policy sources · '+c.citations.length,...c.citations.map(a=>div('source',mono(a.section_id),strong(a.title),el('p','prose',plain(a.excerpt))))));
-  if(c.grounding_blocked)box.append(div('warning',icon('shield'),'Unsupported model output blocked'));
-  for(const warning of c.warnings||[])box.append(el('p','sub',warning));
+  if(c.grounding_blocked&&!d)box.append(div('warning',icon('shield'),'Unsupported model output blocked'));
+  for(const warning of c.warnings||[]){
+    // Keep technical diagnostics out of chat, including earlier saved warnings.
+    if(/^(Grounding guard blocked|Stopped duplicate identical tool call|Blocked \d+ unauthorized or malformed tool)/.test(warning))continue;
+    box.append(el('p','sub',warning));
+  }
   if(p)box.append(div('line',mono(p.id),pill(p.status)));
   const result=p&&proposalResult(p);
   if(result)box.append(result);
   const ticket=matchingTicket(c);
   if(ticket||c.escalation_id)box.append(div('block warn',strong('Human review requested'),mono(ticket?.escalation_id||c.escalation_id)));
-  else if(c.escalation_required&&c.proposed_escalation_topic&&['ABSTAIN','REVIEW_REQUIRED'].includes(c.answer_type)){
+  else if(canRequestReview(c)){
     box.append(div('block warn',strong('Human review required'),span('prose',c.proposed_escalation_topic),
       write('Confirm human review',()=>escalate(c),'surface','arrow')));
   }
   box.append(div('meta',traceButton(c),span('',modeName(c.metrics.retrieval_mode)),span('',latency(c.metrics.latency_ms))));
   return box;
+}
+function canRequestReview(c){
+  return !draft && state.messages.at(-1)?.trace_id===c.chat_trace_id &&
+    c.escalation_required && c.proposed_escalation_topic &&
+    ['ABSTAIN','REVIEW_REQUIRED'].includes(c.answer_type) && !c.escalation_id && !matchingTicket(c);
 }
 function matchingTicket(c) {
   if(!c.escalation_required)return null;
@@ -649,7 +661,7 @@ function renderChat(bottom=false){
 }
 function render(initial=false){
   $('model').textContent=modelName(state.model);$('mode').textContent=modeName(state.retrieval_mode);
-  $('date').textContent=new Date(state.app_today+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
+  $('date').textContent='Frozen policy date · '+new Date(state.app_today+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'});
   $('stats').replaceChildren(...[['p50',latency(metrics.p50_latency_ms)],['p95',latency(metrics.p95_latency_ms)],['Avg. cost','$'+metrics.avg_cost_usd.toFixed(5)]].map(([k,v])=>span('',k+' ',el('b','',metrics.tickets?v:'—'))));
   for(const p of state.proposals)if(p.status==='EXECUTING')startPoll(p.id,generation);
   renderLedger();renderChat(initial);controls();
@@ -786,7 +798,7 @@ function startPoll(id,g){
   }).finally(()=>{if(polls.get(id)===token)polls.delete(id);});
 }
 async function escalate(c){
-  if(!ready||busy||matchingTicket(c)||!c.escalation_required||!c.proposed_escalation_topic)return;
+  if(!ready||busy||!canRequestReview(c))return;
   const g=generation;busy=true;controls();clearNotice();
   try {
     const r=(await api('escalations',{chat_trace_id:c.chat_trace_id,topic:c.proposed_escalation_topic,order_id:c.decision?.order_id??null},g)).data;

@@ -33,7 +33,8 @@ from app.schemas import (
 )
 
 HYPOTHETICAL_RE = re.compile(
-    r"\b(what\s+if|hypothetically|suppose|if\s+it\s+(?:were|had\s+been)|would\s+it\s+be|just\s+wondering)\b",
+    r"\b(what\s+if|hypothetically|suppose|if\s+i\s+(?:were|refund|cancel|stage|request)"
+    r"|if\s+it\s+(?:were|had\s+been)|would\s+it\s+be|just\s+wondering)\b",
     re.I,
 )
 WITHDRAW_RE = re.compile(
@@ -48,7 +49,9 @@ READONLY_STATUS_RE = re.compile(
 )
 
 ELIGIBILITY_QUESTION_RE = re.compile(
-    r"\b(?:can|could|may|should|would)\s+i\s+(?:refund|cancel|return)\b", re.I,
+    r"\b(?:(?:can|could|may|should|would|how do)\s+i\s+|how\s+to\s+)"
+    r"(?:refund|cancel|return|stage|request|issue)\b|"
+    r"\b(?:read[- ]only|(?:only|just)\s+(?:check|explain|verify))\b", re.I,
 )
 MUTATION_RE = re.compile(
     r"\b(?:stage|initiate|process|issue|submit|proceed with|go ahead with|prepare)\b"
@@ -189,7 +192,10 @@ def sync_conversation_intent(
     hint = None if general_policy_q else infer_reason_from_text(user_message)
     reason = None if (hypothetical or readonly or ambiguous or withdrawal or general_policy_q) else hint
     affirmative = bool(AFFIRMATIVE_RE.fullmatch(user_message.strip()))
-    explicit = bool(MUTATION_RE.search(user_message)) and not (question or withdrawal or general_policy_q)
+    # Bare assent can accept a one-turn offer, but never replaces or approves a proposal.
+    explicit = not affirmative and bool(MUTATION_RE.search(user_message)) and not (
+        question or withdrawal or general_policy_q
+    )
     with (nullcontext(connection) if connection is not None else transaction(db_path, immediate=True)) as conn:
         row = conn.execute("SELECT * FROM conversation_state WHERE id=1").fetchone()
         previous = row["active_order_id"]
@@ -238,6 +244,7 @@ def sync_conversation_intent(
                     is_hypothetical=hypothetical, is_readonly_status=readonly, is_withdrawal=withdrawal,
                     is_ambiguous=ambiguous, is_order_turn=order_turn, mutation_requested=explicit,
                     accepts_offer=accepts_offer, unmatched_yes=affirmative and not accepts_offer,
+                    pending_confirmation=bool(pending and affirmative and not ids and not reason_changed),
                     reason_hint=hint, bypass_requested=bool(BYPASS_RE.search(user_message)),
                     superseded_count=superseded)
 

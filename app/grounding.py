@@ -22,8 +22,17 @@ PERCENT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*%")
 DURATION_RE = re.compile(r"\b(\d+)[\s-]*(?:calendar\s+|business\s+)?(days?|hours?|weeks?|months?|years?)\b", re.I)
 
 
+# Calendar dates next to a "Day" heading are not policy durations.
+CALENDAR_DATE_RE = re.compile(
+    r"\b(?:\d{4}-\d{2}-\d{2}|(?:0?[1-9]|[12]\d|3[01])\s+"
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)(?:,?\s+\d{4})?)\b",
+    re.I,
+)
+
+
 def _durations(text: str) -> set[tuple[int, str]]:
-    plain = text.replace("**", "").replace("__", "")
+    plain = CALENDAR_DATE_RE.sub("DATE", text.replace("**", "").replace("__", ""))
     durations = {(int(n), unit.lower().rstrip("s")) for n, unit in DURATION_RE.findall(plain)}
     durations.update((int(n), "day") for n in re.findall(r"\bday\s+(\d+)\b", plain, re.I))
     return durations
@@ -126,11 +135,14 @@ def verify_and_ground(
     escalation_id: Optional[str] = None,
     is_abstain: bool = False,
     passages: Optional[dict[str, str]] = None,
+    override_refused: bool = False,
 ) -> GroundingResult:
     """Validate an LLM draft against retrieved KB sections, tool facts, and execution state."""
     violations: list[str] = []
 
     allowed_sections = set(retrieved_section_ids)
+    if override_refused:
+        allowed_sections.add("POL-04 §1.3")
     if decision is not None:
         allowed_sections.update(decision.applied_rules)
         allowed_sections.update(decision.overridden_rules)
@@ -155,6 +167,11 @@ def verify_and_ground(
     durations = _durations(evidence_blob)
     if decision:
         durations.update(_durations(decision.summary))
+        # Only policy durations are added here. Do not authorize extra amounts
+        # or percentages from clauses overridden by the final decision.
+        if passages:
+            for cid in decision.applied_rules + decision.overridden_rules:
+                durations.update(_durations(passages.get(cid, "")))
     elif passages is not None and not is_abstain:
         # Restrict free-form numeric policy answers to the cited passages.
         cited_evidence = "\n".join(passages.get(cid, "") for cid in cited_raw)

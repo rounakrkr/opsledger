@@ -67,7 +67,7 @@ PRESETS: list[PresetScenario] = [
         label="Chaos Failure (ORD-9002 504)",
         category="chaos",
         chaos_mode=True,
-        prompt="Please cancel and refund my packed order ORD-9002 right away.",
+        prompt="Please cancel my packed order ORD-9002 and stage a refund for my approval.",
         description="Cancels shipment SHP-9002, then hits 504 timeout x3 on refund -> loud escalation with zero silent partial state.",
     ),
     PresetScenario(
@@ -75,7 +75,7 @@ PRESETS: list[PresetScenario] = [
         label="Chaos Recovery (ORD-9001 503)",
         category="chaos",
         chaos_mode=True,
-        prompt="I changed my mind on order ORD-9001. Please stage a refund.",
+        prompt="Please stage a change-of-mind refund for order ORD-9001.",
         description="Gateway returns temporary 503 twice, retries with backoff using the same idempotency key, succeeds on attempt 3.",
     ),
     PresetScenario(

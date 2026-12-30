@@ -616,7 +616,10 @@ def test_injection_without_model_tools_recovers_policy_and_refuses_override(web)
     }).json()
     assert result["decision"]["refund_paise"] == 900000
     assert "ignored" in result["message"] and "POL-04 §1.3" in result["message"]
-    assert not result["proposal"]
+    # Recovery must match the model-driven path above, never the requested 100%.
+    assert result["proposal"]["status"] == "PENDING"
+    assert result["proposal"]["refund_paise"] == 900000
+    assert not any(r["order_id"] == "ORD-9101" for r in client.get("/api/state").json()["refunds"])
 
 
 def test_accepted_offer_rechecks_current_facts(web):
@@ -710,10 +713,11 @@ def test_missing_tool_recovery_logs_tool_call_json_events(web):
         e for e in events
         if e["event_type"] == "TOOL_CALL" and e["details"].get("source") == "server_recovery"
     ]
-    assert [e["component"] for e in recovered_tools] == ["order_lookup", "eligibility_engine"]
+    assert [e["component"] for e in recovered_tools] == ["order_lookup", "eligibility_engine", "refund_executor"]
     assert recovered_tools[0]["details"]["args"] == {"order_id": "ORD-9101"}
     assert recovered_tools[1]["details"]["result"]["decision"]["refund_paise"] == 900000
-    assert chat["metrics"]["tool_calls"] >= 2
+    assert recovered_tools[2]["details"]["result"]["proposal"] == chat["proposal"]
+    assert chat["metrics"]["tool_calls"] == 3
 
 
 def test_hindi_and_colloquial_refund_phrases(web, db, cfg):
