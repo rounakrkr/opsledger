@@ -1,14 +1,14 @@
 [
   {
-    "content": "I don't know. Our current policies do not mention cryptocurrency, USDT, or MetaMask as valid refund methods. Refunds are processed back to the original payment method used during purchase, as per standard financial compliance and anti-fraud controls. \n\nPlease contact a human operations representative for further assistance or clarification on alternative payout options.",
+    "content": "I don't know. The policy documents do not mention cryptocurrency, USDT, MetaMask, or any alternative payout methods for refunds. Refund disbursements are governed by [POL-01 §1.1], but the specific payment methods available are not detailed in the retrieved excerpts. Please contact a human operations representative for further assistance.",
     "tool_calls": [],
     "finish_reason": "stop",
-    "input_tokens": 1054,
-    "output_tokens": 67,
+    "input_tokens": 1053,
+    "output_tokens": 70,
     "reasoning_tokens": 0,
-    "latency_ms": 1774,
-    "cost_usd": 0.000201,
-    "cost_inr": 0.0188,
+    "latency_ms": 3424,
+    "cost_usd": 0.000203,
+    "cost_inr": 0.019,
     "model": "qwen/qwen3-235b-a22b-2507"
   }
 ]

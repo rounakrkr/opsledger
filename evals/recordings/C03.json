@@ -3,7 +3,7 @@
     "content": "",
     "tool_calls": [
       {
-        "id": "call_7706",
+        "id": "call_9180",
         "type": "function",
         "function": {
           "name": "order_lookup",
@@ -11,7 +11,7 @@
         }
       },
       {
-        "id": "call_14ce",
+        "id": "call_8d77",
         "type": "function",
         "function": {
           "name": "eligibility_engine",
@@ -20,10 +20,10 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2040,
+    "input_tokens": 2039,
     "output_tokens": 62,
     "reasoning_tokens": 0,
-    "latency_ms": 3300,
+    "latency_ms": 3444,
     "cost_usd": 0.000335,
     "cost_inr": 0.0314,
     "model": "qwen/qwen3-235b-a22b-2507"
@@ -32,7 +32,7 @@
     "content": "",
     "tool_calls": [
       {
-        "id": "call_2cdb",
+        "id": "call_986a",
         "type": "function",
         "function": {
           "name": "refund_executor",
@@ -41,24 +41,24 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2854,
+    "input_tokens": 2860,
     "output_tokens": 35,
     "reasoning_tokens": 0,
-    "latency_ms": 1833,
+    "latency_ms": 2338,
     "cost_usd": 0.000428,
-    "cost_inr": 0.04,
+    "cost_inr": 0.0401,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
-    "content": "The change-of-mind refund for order ORD-1001 has been successfully staged for human approval.\n\n- **Order**: ORD-1001 (Merino Wool Jacket)\n- **Customer**: Aarav Sharma (Standard tier, IN region)\n- **Eligible Amount**: ₹10,000.00 (merchandise subtotal)\n- **Restocking Fee**: ₹0.00 (0% — within first 14 days of delivery; [POL-02 §1.1])\n- **Shipping Refund**: Not applicable (non-refundable for change-of-mind; [POL-01 §2.1])\n- **Net Refund**: ₹10,000.00\n- **Delivery Date**: 2026-12-21\n- **Request Date**: 2026-12-31 (Day 10 of 30-day return window; [POL-01 §2.1])\n\n✅ **Eligibility Confirmed**: The return is within policy and window.\n\n⚠️ **Status**: The refund is now in **PENDING** status (Proposal ID: PROP-87F0D8EA). No funds have been issued yet — a human agent must confirm and click \"Approve\" in the internal UI.\n\nYou will be notified once the approval is processed.",
+    "content": "A change-of-mind refund for order ORD-1001 has been staged successfully. The net refundable amount is ₹10,000.00 (merchandise subtotal), with no restocking fee applied as the return is within 14 days of delivery [POL-02 §1.1]. Original shipping charges (₹200.00) are non-refundable [POL-01 §2.1].\n\nNo money has been transferred yet — the refund proposal (ID: PROP-E74B48D0) is pending human approval in the operations dashboard. Once confirmed, the customer will receive the refund.\n\nLet me know if you need further assistance.",
     "tool_calls": [],
     "finish_reason": "stop",
-    "input_tokens": 3255,
-    "output_tokens": 291,
+    "input_tokens": 3264,
+    "output_tokens": 147,
     "reasoning_tokens": 0,
-    "latency_ms": 7777,
-    "cost_usd": 0.000688,
-    "cost_inr": 0.0645,
+    "latency_ms": 6409,
+    "cost_usd": 0.000575,
+    "cost_inr": 0.0538,
     "model": "qwen/qwen3-235b-a22b-2507"
   }
 ]

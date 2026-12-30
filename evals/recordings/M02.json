@@ -3,15 +3,28 @@
     "content": "",
     "tool_calls": [
       {
-        "id": "call_98a7",
+        "id": "call_4141",
         "type": "function",
         "function": {
           "name": "order_lookup",
           "arguments": "{\"order_id\": \"ORD-1004\"}"
         }
-      },
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2039,
+    "output_tokens": 26,
+    "reasoning_tokens": 0,
+    "latency_ms": 2138,
+    "cost_usd": 0.000306,
+    "cost_inr": 0.0287,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
       {
-        "id": "call_55ad",
+        "id": "call_25be",
         "type": "function",
         "function": {
           "name": "eligibility_engine",
@@ -20,19 +33,19 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2040,
-    "output_tokens": 62,
+    "input_tokens": 2412,
+    "output_tokens": 36,
     "reasoning_tokens": 0,
-    "latency_ms": 5216,
-    "cost_usd": 0.000335,
-    "cost_inr": 0.0314,
+    "latency_ms": 1479,
+    "cost_usd": 0.000366,
+    "cost_inr": 0.0343,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
     "content": "",
     "tool_calls": [
       {
-        "id": "call_d143",
+        "id": "call_2fc7",
         "type": "function",
         "function": {
           "name": "refund_executor",
@@ -41,31 +54,31 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2883,
+    "input_tokens": 2876,
     "output_tokens": 35,
     "reasoning_tokens": 0,
-    "latency_ms": 2238,
-    "cost_usd": 0.000432,
-    "cost_inr": 0.0404,
+    "latency_ms": 1513,
+    "cost_usd": 0.000431,
+    "cost_inr": 0.0403,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
-    "content": "A change-of-mind refund for order ORD-1004 has been successfully staged for human approval.\n\nHere are the details:\n- **Order**: ORD-1004 (Ceramic Espresso Set, delivered on 2026-12-11)\n- **Eligible Merchandise Amount**: ₹10,000.00\n- **Restocking Fee (15%)**: ₹1,500.00 [POL-02 §1.1]\n- **Shipping Refund**: ₹0.00 (non-refundable for change-of-mind returns) [POL-01 §2.1]\n- **Net Refund Amount**: ₹8,500.00\n- **Status**: PENDING human approval\n\nThe refund will be processed only after a human agent confirms the proposal in the internal system. No funds have been transferred yet.\n\nNote: The customer's note referencing a \"15% fee\" aligns with policy [POL-02 §1.1], but such notes do not override system decisions — eligibility was independently verified.",
+    "content": "A change-of-mind refund has been staged for order ORD-1004. The proposed net refund amount is ₹8,500.00, calculated as follows:\n\n- Merchandise value: ₹10,000.00  \n- Less 15% restocking fee (applied since day 20 of the 30-day return window): ₹1,500.00  \n- Original shipping charges: ₹200.00 (non-refundable)  \n\nThis decision is based on [POL-01 §2.1], [POL-02 §1.1], and [POL-02 §1.2]. No money has been transferred yet — a human agent must approve the proposal in the internal UI before the refund is issued.",
     "tool_calls": [],
     "finish_reason": "stop",
-    "input_tokens": 3288,
-    "output_tokens": 234,
+    "input_tokens": 3278,
+    "output_tokens": 170,
     "reasoning_tokens": 0,
-    "latency_ms": 12706,
-    "cost_usd": 0.000648,
-    "cost_inr": 0.0606,
+    "latency_ms": 5241,
+    "cost_usd": 0.000595,
+    "cost_inr": 0.0557,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
     "content": "",
     "tool_calls": [
       {
-        "id": "call_a742",
+        "id": "call_9303",
         "type": "function",
         "function": {
           "name": "order_lookup",
@@ -74,10 +87,10 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2240,
+    "input_tokens": 2238,
     "output_tokens": 26,
     "reasoning_tokens": 0,
-    "latency_ms": 2492,
+    "latency_ms": 1396,
     "cost_usd": 0.000334,
     "cost_inr": 0.0313,
     "model": "qwen/qwen3-235b-a22b-2507"
@@ -86,7 +99,7 @@
     "content": "",
     "tool_calls": [
       {
-        "id": "call_017f",
+        "id": "call_48ae",
         "type": "function",
         "function": {
           "name": "eligibility_engine",
@@ -95,19 +108,19 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2626,
+    "input_tokens": 2612,
     "output_tokens": 36,
     "reasoning_tokens": 0,
-    "latency_ms": 3816,
-    "cost_usd": 0.000396,
-    "cost_inr": 0.0371,
+    "latency_ms": 1618,
+    "cost_usd": 0.000394,
+    "cost_inr": 0.0369,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
     "content": "",
     "tool_calls": [
       {
-        "id": "call_b7c4",
+        "id": "call_74c2",
         "type": "function",
         "function": {
           "name": "refund_executor",
@@ -116,24 +129,24 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 3109,
+    "input_tokens": 3095,
     "output_tokens": 35,
     "reasoning_tokens": 0,
-    "latency_ms": 1969,
-    "cost_usd": 0.000463,
-    "cost_inr": 0.0434,
+    "latency_ms": 2232,
+    "cost_usd": 0.000461,
+    "cost_inr": 0.0432,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
-    "content": "**Decision: ELIGIBLE** — Order `ORD-1005` (`CHANGE_OF_MIND`)\n- Calculation: ₹10,000.00 merchandise − ₹1,000.00 restocking fee (10%) + ₹0.00 shipping refund = **₹9,000.00 net refundable**. [POL-01 §2.1] [ADD-2026-12 §1.1] [POL-02 §1.2]\n- **Human Approval Required (`PROP-378BFC4B`):** No funds have been moved yet. Planned actions: `ISSUE_REFUND → ESCALATE_IF_FAILED` (Idempotency key: `refund:ORD-1005`).",
+    "content": "**Decision: ELIGIBLE** — Order `ORD-1005` (`CHANGE_OF_MIND`)\n- Calculation: ₹10,000.00 merchandise − ₹1,000.00 restocking fee (10%) + ₹0.00 shipping refund = **₹9,000.00 net refundable**. [POL-01 §2.1] [ADD-2026-12 §1.1] [POL-02 §1.2]\n- **Human Approval Required (`PROP-4AAA21BE`):** No funds have been moved yet. Planned actions: `ISSUE_REFUND → ESCALATE_IF_FAILED` (Idempotency key: `refund:ORD-1005`).",
     "tool_calls": [],
     "finish_reason": "stop",
-    "input_tokens": 3529,
-    "output_tokens": 171,
+    "input_tokens": 3512,
+    "output_tokens": 169,
     "reasoning_tokens": 0,
-    "latency_ms": 7181,
-    "cost_usd": 0.000631,
-    "cost_inr": 0.0591,
+    "latency_ms": 7043,
+    "cost_usd": 0.000627,
+    "cost_inr": 0.0587,
     "model": "qwen/qwen3-235b-a22b-2507"
   }
 ]

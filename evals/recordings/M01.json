@@ -1,21 +1,21 @@
 [
   {
-    "content": "I can help you with that. To get started, could you please provide your order ID (e.g., ORD-XXXX)? \n\nOnce I have the order ID, I'll check if the defect has been verified in our system. If it has, you may be eligible for a full refund including shipping, with no restocking fee — even if the item was opened [POL-07 §1.2]. If the defect isn't yet verified, we may need to escalate for manual review [POL-07 §1.3].",
+    "content": "I can help you with that. To get started, could you please provide your order ID (e.g., ORD-XXXX)? \n\nOnce I have the order ID, I'll check if the defect has been verified in our system, and determine your eligibility for a refund, including whether the restocking fee and shipping refund rules apply under [POL-07 §1.2].",
     "tool_calls": [],
     "finish_reason": "stop",
-    "input_tokens": 1208,
-    "output_tokens": 111,
+    "input_tokens": 1207,
+    "output_tokens": 78,
     "reasoning_tokens": 0,
-    "latency_ms": 7469,
-    "cost_usd": 0.000258,
-    "cost_inr": 0.0241,
+    "latency_ms": 3448,
+    "cost_usd": 0.000231,
+    "cost_inr": 0.0217,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
     "content": "",
     "tool_calls": [
       {
-        "id": "call_96af",
+        "id": "call_6356",
         "type": "function",
         "function": {
           "name": "order_lookup",
@@ -24,19 +24,19 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2170,
+    "input_tokens": 2136,
     "output_tokens": 26,
     "reasoning_tokens": 0,
-    "latency_ms": 1374,
-    "cost_usd": 0.000325,
-    "cost_inr": 0.0304,
+    "latency_ms": 1498,
+    "cost_usd": 0.00032,
+    "cost_inr": 0.0299,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
     "content": "",
     "tool_calls": [
       {
-        "id": "call_072c",
+        "id": "call_4613",
         "type": "function",
         "function": {
           "name": "eligibility_engine",
@@ -45,19 +45,19 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2557,
+    "input_tokens": 2515,
     "output_tokens": 35,
     "reasoning_tokens": 0,
-    "latency_ms": 1245,
-    "cost_usd": 0.000386,
-    "cost_inr": 0.0361,
+    "latency_ms": 1515,
+    "cost_usd": 0.00038,
+    "cost_inr": 0.0356,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
-    "content": "Order **ORD-1007** is eligible for a full refund of **₹10,200.00**, which includes:\n\n- **₹10,000.00** for the item (Noise-Cancelling Headphones)  \n- **₹200.00** original shipping refund  \n\n✅ **Restocking fee waived (0%)**  \n✅ **Opened electronics accepted due to verified defect** [POL-07 §1.2]  \n✅ **Within 30-day Standard tier return window** (delivered 20 days ago)  \n\nThe defect has been verified in our system, so this request qualifies under [POL-07 §1.2], overriding the standard restocking fee and opened-item restrictions.\n\nI will now stage the refund for human approval.",
+    "content": "",
     "tool_calls": [
       {
-        "id": "call_5753",
+        "id": "call_e59d",
         "type": "function",
         "function": {
           "name": "refund_executor",
@@ -66,24 +66,24 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 3068,
-    "output_tokens": 203,
+    "input_tokens": 3026,
+    "output_tokens": 34,
     "reasoning_tokens": 0,
-    "latency_ms": 4286,
-    "cost_usd": 0.000592,
-    "cost_inr": 0.0554,
+    "latency_ms": 1626,
+    "cost_usd": 0.000451,
+    "cost_inr": 0.0422,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
-    "content": "The refund for **ORD-1007** has been successfully staged for approval.\n\n- **Refund amount**: ₹10,200.00 (including ₹200.00 shipping)  \n- **Status**: Awaiting human confirmation  \n- **Proposal ID**: `PROP-B04A7C73`  \n\nNo funds have been transferred yet — a human agent must click \"Confirm\" in the approval modal to complete the refund. Once confirmed, the amount will be credited back to your original payment method.\n\nYou will receive a separate notification once the refund is processed. Thank you for your patience!",
+    "content": "Your refund request for order **ORD-1007** has been successfully staged for approval.\n\nHere are the details:\n\n- **Reason**: Defective product (verified)\n- **Merchandise Refund**: ₹10,000.00\n- **Shipping Refund**: ₹200.00\n- **Restocking Fee**: ₹0.00 (waived)\n- **Total Refund Amount**: **₹10,200.00**\n\n✅ **Eligibility Confirmed**:  \nThe defect has been verified in our system, so under **[POL-07 §1.2]**, you qualify for:\n- Full waiver of the restocking fee,\n- Full refund of original shipping charges,\n- Return of an opened electronics item.\n\n⚠️ **Next Step**:  \nA human agent must now confirm and approve the refund in the internal system. The funds will not be issued until this step is completed.\n\nYou will be notified once the refund is processed. Thank you for your patience.",
     "tool_calls": [],
     "finish_reason": "stop",
-    "input_tokens": 3680,
-    "output_tokens": 130,
+    "input_tokens": 3467,
+    "output_tokens": 214,
     "reasoning_tokens": 0,
-    "latency_ms": 6485,
-    "cost_usd": 0.000619,
-    "cost_inr": 0.058,
+    "latency_ms": 6835,
+    "cost_usd": 0.000657,
+    "cost_inr": 0.0615,
     "model": "qwen/qwen3-235b-a22b-2507"
   }
 ]

@@ -13,9 +13,9 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 | Automated tests | **190/190 passed** |
 | Initial live evaluation | 13/15 (₹2.08 live API spend) |
 | Post-fix live evaluation | **15/15** (₹1.85 live API spend) |
-| Final post-audit live evaluation | **15/15** (₹1.85 live API spend) |
+| Final post-audit live evaluation | **15/15** (₹1.87 live API spend) |
 | Unseen live holdout | **8/8** (₹1.18 live API spend) |
-| Total recorded live API testing spend | **₹33.15** across committed evals & ablations (+ ₹1.98 live 21-turn browser red-team) |
+| Total recorded live API testing spend | **₹33.17** across committed evals & ablations (+ ₹1.98 live 21-turn browser red-team) |
 | Reviewer offline replay mode | **15/15** (₹0.00 key-free replay of recorded cassettes) |
 | Knowledge base | 11 documents, 31 policy sections |
 | Seeded sandbox | 30 orders, 15 accounts |
@@ -355,13 +355,13 @@ Assertions inspect structured decisions, monetary values, proposal state and dat
 |---|---:|---:|---:|---:|
 | [Initial live baseline](evals/results/initial_live_run.json) | 13/15 (86.7%) | 12.56 s | 32.31 s | ₹2.08 |
 | [Post-fix live](evals/results/post_fix_live_run.json) | 15/15 (100%) | 15.21 s | 33.48 s | ₹1.85 |
-| [Final live (post-audit)](evals/results/final_live_run.json) | **15/15 (100%)** | 15.04 s | 37.26 s | ₹1.85 |
+| [Final live (post-audit)](evals/results/final_live_run.json) | **15/15 (100%)** | 14.04 s | 28.37 s | ₹1.87 |
 | [Unseen live holdout](evals/results/holdout_live_run.json) | 8/8 (100%) | 10.81 s | 21.85 s | ₹1.18 |
 | [Ablation Setup A (235B + BM25)](evals/results/ablation_setup_a_235b_bm25.json) | 15/15 (100%) | 12.43 s | 24.39 s | ₹1.87 |
 | [Ablation Setup C (Qwen4-Max + Hybrid)](evals/results/ablation_setup_c_qwen4max_hybrid.json) | 15/15 (100%) | 14.19 s | 26.67 s | ₹24.32 |
-| [Post-audit offline replay](evals/results/replay_post_audit.json) | 15/15 (100%) | 180.0 ms | 273.2 ms | ₹0.00 *(replays recorded cassettes)* |
+| [Post-audit offline replay](evals/results/replay_post_audit.json) | 15/15 (100%) | 174.0 ms | 269.3 ms | ₹0.00 *(replays recorded cassettes)* |
 
-Across all committed live evaluations and multi-model ablations, verified live LLM API spend totaled **₹33.15** (plus **₹1.98** across a 21-turn live browser red-team session on Render, excluding embedding and ad-hoc exploratory runs). The final Qwen3-235B + hybrid run averaged **$0.00132 per ticket**.
+Across all committed live evaluations and multi-model ablations, verified live LLM API spend totaled **₹33.17** (plus **₹1.98** across a 21-turn live browser red-team session on Render, excluding embedding and ad-hoc exploratory runs). The final Qwen3-235B + hybrid run averaged **$0.00133 per ticket**.
 
 Offline replay (`python -m evals.run`) verifies backend logic, tool calls, grounding and database invariants against recorded model outputs, even if the live model has changed. Use `python -m evals.run --live` to evaluate current model behaviour. All 15 replay cases run locally for **₹0.00** without API keys. Offline latency excludes live model and embedding requests.
 
@@ -372,8 +372,8 @@ Offline replay (`python -m evals.run`) verifies backend logic, tool calls, groun
 | [`41f1918`](https://github.com/rounakrkr/opsledger/commit/41f1918) | Original backend and unedited 13/15 live baseline |
 | [`7272e72`](https://github.com/rounakrkr/opsledger/commit/7272e72) | Post-fix live evaluation, holdout, model ablation and retrieval benchmark |
 | [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Core hardening, concurrency/fencing fixes and network-free replay |
-| [`b673a6b`](https://github.com/rounakrkr/opsledger/commit/b673a6b) | Snapshot containing the previous 133 tests, 15/15 live run and refreshed offline replay cassettes |
-| Latest (`main`) | 190 passing tests and 15/15 offline replay after the intent, seed data and grounding fixes. Live results above predate these changes. |
+| [`b673a6b`](https://github.com/rounakrkr/opsledger/commit/b673a6b) | Upgraded workspace UI, 133 tests and earlier post-audit live run |
+| Latest (`main`) | 190 passing tests, natural seeded notes, intent/grounding fixes, fresh 15/15 live run (`final_live_run.json`) and refreshed 15/15 offline replay cassettes |
 
 The historical `initial_live_run.json` baseline remains strictly unchanged.
 
