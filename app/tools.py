@@ -43,6 +43,17 @@ WITHDRAW_RE = re.compile(
     r"(?:don['’]?t|do\s+not|never)\s+(?:process|refund|proceed|stage|issue|submit|cancel)|withdraw\s+(?:the|my)\s+(?:refund|request))\b",
     re.I,
 )
+REFUND_WITHDRAWAL_RE = re.compile(
+    r"\b(?:cancel|stop|reject)\s+(?:(?:the|my|this|that)\s+)?refund\b|"
+    r"\brefund\s+(?:mat\s+karo|nahi\s+chahiye)\b|\bnahi\s+chahiye\s+refund\b", re.I,
+)
+PENDING_WITHDRAWAL_RE = re.compile(r"\b(?:cancel|stop|reject)\s+(?:it|that)\b", re.I)
+ORDER_CORRECTION_RE = re.compile(r"\b(?:i\s+meant|make\s+it|instead)\b", re.I)
+CHECK_RE = re.compile(r"\b(?:check|verify|look\s+up|tell\s+me|eligib(?:le|ility))\b", re.I)
+NEGATED_ACTION_RE = re.compile(
+    r"\b(?:(?:don['’]?t|do\s+not|never)\s+(?:stage|process)|"
+    r"never\s*mind\s+(?:the\s+)?(?:(?:customer|order|carrier)\s+)?notes?)\b", re.I,
+)
 READONLY_STATUS_RE = re.compile(
     r"\b(where\s+is|(?:order|refund|shipment|shipping|tracking)\s+status|status\s+of|why\s+am\s+i\s+being\s+charged|why\s+is\s+there\s+a\s+fee)\b",
     re.I,
@@ -180,14 +191,17 @@ def sync_conversation_intent(
     """Commit user intent before model work. A question cannot authorize a write."""
     ids = extract_user_order_ids(user_message)
     hypothetical = bool(HYPOTHETICAL_RE.search(user_message))
-    withdrawal = bool(WITHDRAW_RE.search(user_message)) and not hypothetical
+    # A negative instruction can limit a lookup without withdrawing a refund.
+    check = bool(CHECK_RE.search(user_message))
+    check_only = check and bool(NEGATED_ACTION_RE.search(user_message))
+    withdrawal = bool(WITHDRAW_RE.search(user_message)) and not (hypothetical or check_only)
     readonly = bool(READONLY_STATUS_RE.search(user_message))
     # Only an explicit discard followed by one replacement resolves multiple IDs.
     replacement = len(ids) == 2 and re.search(
         rf"\b(?:forget|ignore|drop)\s+{ids[0]}\b.*\b{ids[1]}\b", user_message, re.I
     )
     ambiguous = len(ids) > 1 and not replacement
-    question = hypothetical or readonly or ambiguous or bool(ELIGIBILITY_QUESTION_RE.search(user_message))
+    question = hypothetical or readonly or ambiguous or check_only or bool(ELIGIBILITY_QUESTION_RE.search(user_message))
     general_policy_q = (not ids) and bool(GENERAL_POLICY_Q_RE.search(user_message)) and not readonly
     hint = None if general_policy_q else infer_reason_from_text(user_message)
     reason = None if (hypothetical or readonly or ambiguous or withdrawal or general_policy_q) else hint
@@ -200,6 +214,12 @@ def sync_conversation_intent(
         row = conn.execute("SELECT * FROM conversation_state WHERE id=1").fetchone()
         previous = row["active_order_id"]
         pending = conn.execute("SELECT reason FROM proposals WHERE status='PENDING'").fetchone()
+        # "Cancel it" refers to a proposal only when one is actually pending.
+        if not hypothetical and (
+            REFUND_WITHDRAWAL_RE.search(user_message)
+            or (pending and PENDING_WITHDRAWAL_RE.search(user_message))
+        ):
+            withdrawal, explicit, reason = True, False, None
         prev_reason = pending["reason"] if pending else row["active_reason"]
         awaiting_id = row["pending_intent"] == "AWAITING_ID"
         target = previous
@@ -215,6 +235,10 @@ def sync_conversation_intent(
         )
         explicit = explicit or accepts_offer
         changed = target != previous
+        # Carry the proposed reason across a correction, never across a mere lookup.
+        if (pending and changed and ids and not (question or withdrawal)
+                and ORDER_CORRECTION_RE.search(user_message) and (explicit or not check)):
+            explicit, reason = True, reason or prev_reason
         reason_changed = bool(reason and prev_reason and reason != prev_reason and not changed)
         current_reason = reason or (prev_reason if not changed or awaiting_id else None)
         if withdrawal or ambiguous:

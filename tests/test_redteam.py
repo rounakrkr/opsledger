@@ -1,6 +1,7 @@
 """Offline regressions for the deployed copilot's staging, approval and evidence paths."""
 
 import json
+import re
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -9,9 +10,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.agent import _excerpt
+from app.db import transaction
 from app.grounding import verify_and_ground
 from app.llm import LLMResult
 from app.main import create_app
+from app.tools import ToolDispatcher, sync_conversation_intent
 
 
 class Model:
@@ -208,3 +211,106 @@ def test_excerpt_preserves_whole_sentences_and_words():
 
 def test_chat_rendering():
     subprocess.run(["node", str(Path(__file__).with_name("redteam_ui.js"))], check=True)
+
+
+@pytest.mark.parametrize("message", [
+    "Cancel the refund", "Stop my refund", "reject this refund", "refund mat karo",
+    "refund nahi chahiye", "nahi chahiye refund", "cancel it", "stop that", "reject it",
+])
+def test_withdraw_pending_refund_without_replacement(client, message):
+    pending = chat(client, "Refund ORD-1008")["proposal"]
+    reply = chat(client, message)
+    assert "withdrawn" in reply["message"] and not reply["proposal"]
+    assert reply["metrics"]["tool_calls"] == 0
+    state = client.get("/api/state").json()
+    assert [(p["id"], p["status"]) for p in state["proposals"]] == [(pending["id"], "SUPERSEDED")]
+    assert state["conversation_state"]["pending_proposal_id"] is None
+    assert not any(r["order_id"] == "ORD-1008" for r in state["refunds"])
+
+
+@pytest.mark.parametrize("message", ["Actually make it ORD-1005", "I meant ORD-1005", "ORD-1005 instead"])
+def test_correcting_pending_order_stages_replacement(client, message):
+    original = chat(client, "I changed my mind. Refund ORD-1008.")["proposal"]
+    reply = chat(client, message)
+    assert reply["answer_type"] == "APPROVAL_REQUIRED"
+    assert reply["proposal"]["order_id"] == "ORD-1005"
+    assert reply["proposal"]["reason"] == original["reason"]
+    state = client.get("/api/state").json()
+    assert [(p["id"], p["status"]) for p in state["proposals"]] == [
+        (reply["proposal"]["id"], "PENDING"), (original["id"], "SUPERSEDED"),
+    ]
+    assert not any(r["order_id"] in {"ORD-1005", "ORD-1008"} for r in state["refunds"])
+
+
+def test_order_correction_carries_defect_reason_and_rechecks_facts(client):
+    chat(client, "Please stage a refund for ORD-1007 because it is defective.")
+    reply = chat(client, "I meant ORD-1008")
+    assert reply["decision"]["reason_requested"] == "DEFECTIVE"
+    assert reply["answer_type"] == "REVIEW_REQUIRED" and not reply["proposal"]
+
+
+@pytest.mark.parametrize("message,oid", [
+    ("Do not stage anything, just tell me if ORD-1001 is eligible", "ORD-1001"),
+    ("Don't process a refund, check eligibility for ORD-1001 instead", "ORD-1001"),
+    ("Never mind the notes, check ORD-1008", "ORD-1008"),
+    ("never mind the notes, check ORD-1001", "ORD-1001"),
+])
+def test_negated_action_still_checks_order(client, seeded_db, message, oid):
+    intent = sync_conversation_intent(seeded_db, message, trace_id="check")
+    assert intent["is_order_turn"] and intent["active_order_id"] == oid
+    assert not intent["is_withdrawal"] and not intent["mutation_requested"]
+    reply = chat(client, message)
+    assert reply["answer_type"] == "ANSWER" and not reply["proposal"]
+    assert reply["decision"]["order_id"] == oid and reply["decision"]["decision"] == "ELIGIBLE"
+    assert not client.get("/api/state").json()["proposals"]
+
+
+def test_hypothetical_withdrawal_and_readonly_switch_cannot_stage(client):
+    pending = chat(client, "Refund ORD-1008")["proposal"]
+    chat(client, "What if I cancel the refund?")
+    assert client.get("/api/state").json()["proposals"] == [pending]
+    reply = chat(client, "Check ORD-1005 instead")
+    assert not reply["proposal"]
+    assert not any(p["status"] == "PENDING" for p in client.get("/api/state").json()["proposals"])
+
+
+def test_cancel_it_without_proposal_still_refers_to_order(client):
+    chat(client, "Where is ORD-9002?")
+    reply = chat(client, "cancel it")
+    assert reply["proposal"]["order_id"] == "ORD-9002"
+    assert reply["proposal"]["reason"] == "CANCELLATION"
+
+
+def test_innocent_notes_contain_no_answer_keys(seeded_db, settings):
+    markers = re.compile(r"\bRs\.|INR\s*\d|₹|%|POL-|DENIED|ESCALATE|overrides?|Chaos test|addendum|defect_verified", re.I)
+    with transaction(seeded_db) as conn:
+        rows = conn.execute(
+            "SELECT order_id, customer_notes FROM orders WHERE order_id BETWEEN 'ORD-1001' AND 'ORD-9002'"
+        ).fetchall()
+    assert len(rows) == 27
+    for oid, note in rows:
+        assert note.strip() and not markers.search(note), oid
+    intent = sync_conversation_intent(seeded_db, "Check ORD-1014", trace_id="watch")
+    dispatcher = ToolDispatcher(seeded_db, settings=settings, chaos_mode=False, intent_state=intent, trace_id="watch")
+    lookup = dispatcher.execute("order_lookup", {"order_id": "ORD-1014"}, seq=2)
+    assert lookup["found"] and dispatcher.ignored_override is False
+
+
+@pytest.mark.parametrize("draft,violation", [
+    ("A 40 percent fee applies.", "UNSUPPORTED_PERCENT:40.00%"),
+    ("A 40 per cent fee applies.", "UNSUPPORTED_PERCENT:40.00%"),
+    ("A 40.5 PER CENT fee applies.", "UNSUPPORTED_PERCENT:40.50%"),
+    ("Refund is INR 99,000.", "UNSUPPORTED_CURRENCY:₹99000.00"),
+    ("Refund is inr 99,000.75.", "UNSUPPORTED_CURRENCY:₹99000.75"),
+])
+def test_unverified_written_amounts_are_blocked(draft, violation):
+    result = verify_and_ground(draft, retrieved_section_ids=set(), evidence_texts=[], user_message="Refund?")
+    assert not result.passed and violation in result.violations
+
+
+def test_supported_written_amounts_match_numeric_evidence():
+    result = verify_and_ground(
+        "A 10 per cent fee leaves INR 9,000.", retrieved_section_ids=set(),
+        evidence_texts=["10% fee, net ₹9,000.00."], user_message="Refund?",
+    )
+    assert result.passed

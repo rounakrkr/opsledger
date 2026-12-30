@@ -16,8 +16,8 @@ from app.config import format_inr
 from app.schemas import PolicyDecision, ProposalSummary
 
 SECTION_CITE_RE = re.compile(r"\[((?:POL-\d{2}|ADD-\d{4}-\d{2})\s*§\d+\.\d+)\]")
-CURRENCY_RE = re.compile(r"(?:₹\s*|\bRs\.?\s*)(\d[\d,]*(?:\.\d{1,2})?)", re.IGNORECASE)
-PERCENT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*%")
+CURRENCY_RE = re.compile(r"(?:₹\s*|\b(?:Rs\.?|INR)\s*)(\d[\d,]*(?:\.\d{1,2})?)", re.IGNORECASE)
+PERCENT_RE = re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:%|per\s?cent\b)", re.IGNORECASE)
 
 DURATION_RE = re.compile(r"\b(\d+)[\s-]*(?:calendar\s+|business\s+)?(days?|hours?|weeks?|months?|years?)\b", re.I)
 

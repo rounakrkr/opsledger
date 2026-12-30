@@ -10,7 +10,7 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 
 | Verification | Result |
 |---|---|
-| Automated tests | **164/164 passed** |
+| Automated tests | **190/190 passed** |
 | Initial live evaluation | 13/15 (₹2.08 live API spend) |
 | Post-fix live evaluation | **15/15** (₹1.85 live API spend) |
 | Final post-audit live evaluation | **15/15** (₹1.85 live API spend) |
@@ -256,14 +256,14 @@ python -m pip install -r requirements.txt
 pytest -q
 ```
 
-**164 tests passed.**
+**190 tests passed.**
 
 | Coverage | Tests |
 |---|---:|
 | Core policy, tools, grounding, execution, concurrency and hardening | 58 |
 | [Adversarial audit regressions](tests/test_audit_regressions.py) | 75 |
-| [Staging, conversation, grounding and UI regressions](tests/test_redteam.py) | 31 |
-| **Total** | **164** |
+| [Staging, conversation, grounding and UI regressions](tests/test_redteam.py) | 57 |
+| **Total** | **190** |
 
 The full suite ran on Python 3.12.16 and Node.js 24.24.0. Offline replay tests run with outbound provider calls blocked.
 
@@ -363,7 +363,7 @@ Assertions inspect structured decisions, monetary values, proposal state and dat
 
 Across all committed live evaluations and multi-model ablations, verified live LLM API spend totaled **₹33.15** (plus **₹1.98** across a 21-turn live browser red-team session on Render, excluding embedding and ad-hoc exploratory runs). The final Qwen3-235B + hybrid run averaged **$0.00132 per ticket**.
 
-The default `python -m evals.run` command runs in offline replay mode so reviewers can verify all 15 end-to-end backend cases locally for **₹0.00** without needing API keys. Offline latency excludes live model and embedding requests.
+Offline replay (`python -m evals.run`) verifies backend logic, tool calls, grounding and database invariants against recorded model outputs, even if the live model has changed. Use `python -m evals.run --live` to evaluate current model behaviour. All 15 replay cases run locally for **₹0.00** without API keys. Offline latency excludes live model and embedding requests.
 
 ### 4.2 Evidence provenance
 
@@ -373,7 +373,7 @@ The default `python -m evals.run` command runs in offline replay mode so reviewe
 | [`7272e72`](https://github.com/rounakrkr/opsledger/commit/7272e72) | Post-fix live evaluation, holdout, model ablation and retrieval benchmark |
 | [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Core hardening, concurrency/fencing fixes and network-free replay |
 | [`b673a6b`](https://github.com/rounakrkr/opsledger/commit/b673a6b) | Snapshot containing the previous 133 tests, 15/15 live run and refreshed offline replay cassettes |
-| Latest (`main`) | 164 passing tests and 15/15 offline replay after the staging and UI fixes. Live results above predate these changes. |
+| Latest (`main`) | 190 passing tests and 15/15 offline replay after the intent, seed data and grounding fixes. Live results above predate these changes. |
 
 The historical `initial_live_run.json` baseline remains strictly unchanged.
 
@@ -499,7 +499,7 @@ When I ran the first live evaluation on commit [`41f1918`](https://github.com/ro
 In turn 1, the user asked to stage a `"change-of-mind"` refund for `ORD-1008`, which created a pending ₹9,000 proposal (`PROP-2E201300`). In turn 2, the user switched and said `ORD-1008` was actually defective. Since `ORD-1008` does not have a verified defect, `POL-07 §1.3` requires escalation with zero refunds. Instead, the old `₹9,000` proposal stayed `PENDING` and got approved (`refunds = 1`, expected `0`).
 
 Looking at the trace, two small mistakes combined here:
-- My regex for `"change of mind"` only matched spaces (`\s+`), not hyphens (`"change-of-mind"`), so turn 1 stored `active_reason = None`.
+- In `41f1918`, my `CHANGE_OF_MIND` pattern was `changed?\s+my\s+mind|don'?t\s+want|size|return`. It matched “change my mind” and “changed my mind” but missed both “change of mind” and “change-of-mind”. The first M03 message used “change-of-mind”, so the agent stored `active_reason = None`.
 - When turn 2 evaluated to `ESCALATE` instead of creating a new proposal, nothing invalidated the older pending proposal on the same order.
 
 I fixed this in `sync_conversation_intent()` ([app/tools.py](app/tools.py)) by comparing each new turn against any live `PENDING` proposal in SQLite and marking it `SUPERSEDED` whenever the user switches orders, changes the reason, or withdraws. Read-only status checks, hypothetical `"what if"` questions, and general policy questions leave the pending proposal untouched. After the fix, `M03` passed live in [post_fix_live_run.json](evals/results/post_fix_live_run.json) and [final_live_run.json](evals/results/final_live_run.json), along with paraphrased holdouts `H01` to `H03`.
