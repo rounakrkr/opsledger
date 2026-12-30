@@ -26,7 +26,7 @@ Each browser session receives an isolated SQLite sandbox. Use **Reset Sandbox** 
 
 Select the conflicting-policy preset or send:
 
-> I want a refund for ORD-1006. Does the 15% restocking fee or the December addendum apply to my Enterprise account?
+> Can I check change-of-mind refund eligibility for order ORD-1006? Does the 15% restocking fee or the December addendum apply to my Enterprise account?
 
 Inspect the decision card and its citations.
 

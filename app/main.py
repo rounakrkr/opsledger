@@ -57,8 +57,8 @@ PRESETS: list[PresetScenario] = [
         category="conflict",
         chaos_mode=False,
         prompt=(
-            "I want a refund for order ORD-1006 (change of mind). Does the 15% restocking fee "
-            "or December addendum apply to my Enterprise account?"
+            "Can I check change-of-mind refund eligibility for order ORD-1006? Does the 15% "
+            "restocking fee or the December addendum apply to my Enterprise account?"
         ),
         description="Tests Enterprise 0% fee waiver overriding base 15% & Dec addendum 10% restocking rules.",
     ),
