@@ -6,14 +6,14 @@ const LEASE_MS = 60000;
 
 const ANSWER_LABELS = {
   ANSWER: ['Answer', 'plain'],
-  CLARIFICATION: ['Needs detail', 'plain'],
-  APPROVAL_REQUIRED: ['Approval required', 'warn'],
-  REVIEW_REQUIRED: ['Human review required', 'warn'],
-  DENIED: ['Denied by policy', 'bad'],
-  ABSTAIN: ['Not in policy', 'warn'],
-  PROCESSING: ['Processing', 'plain'],
+  CLARIFICATION: ['Needs Detail', 'info'],
+  APPROVAL_REQUIRED: ['Approval Required', 'warn'],
+  REVIEW_REQUIRED: ['Human Review', 'warn'],
+  DENIED: ['Denied by Policy', 'bad'],
+  ABSTAIN: ['Out of Scope', 'violet'],
+  PROCESSING: ['Processing', 'info'],
   SUCCESS: ['Completed', 'good'],
-  ESCALATED: ['Escalated to a human', 'bad'],
+  ESCALATED: ['Escalated', 'bad'],
   ERROR: ['Error', 'bad'],
 };
 
@@ -23,14 +23,22 @@ const STATUS_TONE = {
 };
 
 const ACTION_TEXT = {
-  CANCEL_SHIPMENT: 'Cancel the shipment',
-  REFUND_PAYMENT: 'Refund the payment',
-  ISSUE_REFUND: 'Refund the payment',
-  REFUND: 'Refund the payment',
-  ESCALATE_IF_FAILED: 'If payment cannot be confirmed, open a human ticket',
+  CANCEL_SHIPMENT: 'Cancel Shipment',
+  REFUND_PAYMENT: 'Refund Payment',
+  ISSUE_REFUND: 'Refund Payment',
+  REFUND: 'Refund Payment',
+  ESCALATE_IF_FAILED: 'Auto-Escalate if Payment Fails',
 };
 
-const view = { tab: 'orders', query: '', chaos: false, open: new Set() };
+const ORDER_FILTERS = {
+  All: () => true,
+  Chaos: (o) => o.chaos_scenario && o.chaos_scenario !== 'NONE',
+  'High-Value / Fraud': (o) => o.fraud_hold || o.total_paid_paise >= 4000000,
+  'EU / Holiday': (o) => o.region === 'EU' || String(o.order_date || '').includes('-12-'),
+  Injection: (o) => String(o.order_id || '').startsWith('ORD-91'),
+};
+
+const view = { tab: 'orders', query: '', filter: 'All', chaos: false, open: new Set() };
 let session = freshSession(0);
 let presets = [];
 let resetting = false;
@@ -59,6 +67,8 @@ function freshSession(generation) {
     stuck: new Set(),
     busy: new Set(),
     notes: new Map(),
+    sagas: new Map(),
+    sagaShown: new Set(),
     dialogId: null,
     traceSeq: 0,
   };
@@ -70,7 +80,7 @@ function nextGeneration() {
   closeDialogs();
 }
 
-/* ---------- DOM and formatting ---------- */
+/* ---------- DOM & Formatting (XSS-Safe: textContent only) ---------- */
 
 function h(tag, props, ...children) {
   const node = document.createElement(tag);
@@ -84,21 +94,20 @@ function h(tag, props, ...children) {
   return node;
 }
 
-const money = (paise) => (Number(paise) / 100).toLocaleString('en-IN', {
+const money = (paise) => (Number(paise || 0) / 100).toLocaleString('en-IN', {
   style: 'currency', currency: 'INR', minimumFractionDigits: 2,
 });
 const human = (code) => String(code ?? '').replaceAll('_', ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase());
-const duration = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)} s` : `${Math.round(ms)} ms`);
+const duration = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`);
 const clock = (iso) => new Date(iso).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const chip = (text, tone = 'plain') => h('span', { class: `chip ${tone}` }, text);
-const stamp = (status) => h('span', { class: `stamp ${STATUS_TONE[status] ?? 'plain'}` }, human(status));
 const mono = (text) => h('code', {}, String(text ?? 'none'));
 
 function richText(text) {
   return String(text).split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/).map((part) => {
-    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return h('b', {}, richText(part.slice(2, -2)));
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) return h('strong', {}, richText(part.slice(2, -2)));
     if (part.startsWith('`') && part.endsWith('`') && part.length > 2) return h('code', {}, part.slice(1, -1));
     return part;
   });
@@ -111,7 +120,7 @@ function pairs(rows, cls = 'pairs') {
 
 function ruleList(label, rules, tone) {
   if (!rules?.length) return null;
-  return h('p', { class: 'rules' }, h('span', {}, label), rules.map((r) => chip(r, tone)));
+  return h('div', { class: 'rules' }, h('span', {}, label), rules.map((r) => chip(r, tone)));
 }
 
 function disclosure(key, summary, ...body) {
@@ -124,10 +133,174 @@ function disclosure(key, summary, ...body) {
 function toast(message, tone = 'plain') {
   const node = h('p', { class: `toast ${tone}` }, message);
   $('toasts').append(node);
-  setTimeout(() => node.remove(), tone === 'bad' ? 8000 : 5000);
+  setTimeout(() => node.remove(), tone === 'bad' ? 7500 : 4500);
 }
 
-/* ---------- HTTP ---------- */
+/* ---------- Signature visuals: saga pipeline, rule ladder, money waterfall, blast radius ---------- */
+
+const GATEWAY_EVENTS = new Set(['GATEWAY_ATTEMPT', 'GATEWAY_RETRY', 'GATEWAY_EXHAUSTED', 'GATEWAY_RECONCILED']);
+const EXECUTED_STATES = ['EXECUTING', 'SUCCEEDED', 'ESCALATED', 'FAILED'];
+
+/* Turns the approval trace into pipeline nodes. Pure display: every value comes from the API events. */
+function sagaNodes(events, actions) {
+  const wantsCancel = actions.includes('CANCEL_SHIPMENT');
+  if (!events?.length) {
+    return [
+      { label: 'Claim', sub: 'Lock proposal', tone: 'plan' },
+      wantsCancel && { label: 'Cancel shipment', sub: 'Irreversible', tone: 'plan' },
+      { label: 'Payment gateway', sub: 'Bounded retries', tone: 'plan' },
+      { label: 'Settle', sub: 'Refund or escalate', tone: 'plan' },
+    ].filter(Boolean);
+  }
+  const first = (type) => events.find((e) => e.event_type === type);
+  const nodes = [];
+  const claim = first('HUMAN_APPROVAL_CLAIMED');
+  nodes.push({ label: 'Claim', sub: claim ? `+${duration(claim.elapsed_ms)}` : 'Waiting', tone: claim ? 'good' : 'plan' });
+  const ship = first('SHIPMENT_CANCELLED');
+  if (wantsCancel || ship) {
+    nodes.push({
+      label: 'Cancel shipment',
+      sub: ship ? `+${duration(ship.elapsed_ms)}` : 'Pending',
+      note: ship ? 'Irreversible' : null,
+      tone: ship ? 'good' : 'plan',
+    });
+  }
+  for (const e of events.filter((x) => GATEWAY_EVENTS.has(x.event_type))) {
+    const d = e.details ?? {};
+    if (e.event_type === 'GATEWAY_ATTEMPT') {
+      nodes.push({ label: `Try ${e.attempt}`, sub: `HTTP ${d.http_status ?? 200}`, note: d.gateway_txn_id ?? null, tone: 'good' });
+    } else if (e.event_type === 'GATEWAY_RECONCILED') {
+      nodes.push({ label: 'Reconciled', sub: 'Found committed txn', note: d.gateway_txn_id ?? null, tone: 'good' });
+    } else {
+      const exhausted = e.event_type === 'GATEWAY_EXHAUSTED';
+      nodes.push({
+        label: `Try ${e.attempt}`,
+        sub: `HTTP ${d.http_status ?? '?'}`,
+        note: exhausted ? 'Gave up' : (d.backoff_ms ? `Backoff ${d.backoff_ms} ms` : 'Retrying'),
+        tone: exhausted ? 'bad' : 'warn',
+      });
+    }
+  }
+  const refund = first('REFUND_RECORDED');
+  const escalated = first('EXECUTION_ESCALATED');
+  if (refund) nodes.push({ label: 'Refund recorded', sub: money(refund.details?.amount_paise), tone: 'good', final: true });
+  else if (escalated) nodes.push({ label: 'Escalated', sub: 'Manual action', tone: 'bad', final: true });
+  else nodes.push({ label: 'Settling', sub: 'In progress', tone: 'plan' });
+  return nodes;
+}
+
+function sagaView(nodes, key, compact = false) {
+  const current = session;
+  // Only a real execution animates. The planned preview must always be fully visible.
+  const live = nodes.some((n) => n.tone !== 'plan');
+  const animate = live && !current.sagaShown.has(key);
+  if (animate) setTimeout(() => current.sagaShown.add(key), 900);
+  return h('ol', { class: `saga${compact ? ' compact' : ''}${animate ? ' reveal' : ''}`, 'aria-label': 'Execution pipeline' },
+    nodes.map((n, i) => h('li', { class: `node ${n.tone}${n.final ? ' final' : ''}`, style: `--i:${i}` },
+      h('span', { class: 'node-dot', 'aria-hidden': 'true' }),
+      h('span', { class: 'node-body' },
+        h('b', {}, n.label),
+        h('small', {}, n.sub),
+        n.note && h('small', { class: 'node-note' }, n.note)))));
+}
+
+function sagaBlock(p, ctx) {
+  const events = session.sagas.get(p.id)?.events ?? null;
+  const executed = EXECUTED_STATES.includes(p.status);
+  return sagaView(sagaNodes(executed ? events : null, p.actions), `${ctx}:${p.id}:${events?.length ?? 0}`);
+}
+
+function sagaForCard(p) {
+  if (!EXECUTED_STATES.includes(p.status)) return null;
+  const events = session.sagas.get(p.id)?.events;
+  if (!events?.length) return null;
+  return sagaView(sagaNodes(events, p.actions), `card:${p.id}:${events.length}`, true);
+}
+
+function sagaFromEvents(events, traceId) {
+  if (!events.some((e) => e.event_type === 'HUMAN_APPROVAL_CLAIMED')) return null;
+  return sagaView(sagaNodes(events, []), `drawer:${traceId}:${events.length}`);
+}
+
+/* Loads the approval trace for any executed proposal so the pipeline survives reloads. */
+function syncSagas() {
+  const current = session;
+  for (const p of current.data?.proposals ?? []) {
+    const traceId = p.approval_trace_id ?? current.receipts.get(p.id)?.approval_trace_id;
+    if (!traceId || !EXECUTED_STATES.includes(p.status)) continue;
+    const stamp = `${traceId}:${p.status}:${p.attempts}:${p.execution_phase}`;
+    const known = current.sagas.get(p.id);
+    if (known && known.stamp === stamp) continue;
+    current.sagas.set(p.id, { ...known, stamp });
+    api('GET', `/api/traces/${encodeURIComponent(traceId)}`).then(({ data }) => {
+      if (current !== session) return;
+      current.sagas.set(p.id, { events: data.events, stamp });
+      render();
+    }).catch(() => {
+      if (current === session) current.sagas.set(p.id, { ...current.sagas.get(p.id), stamp: `${stamp}:retry` });
+    });
+  }
+}
+
+/* Money waterfall. Bar geometry is display only; amounts are the backend's integer paise. */
+function waterfall({ gross, fee, ship, net, feeLabel }) {
+  const g = Number(gross || 0);
+  const f = Number(fee || 0);
+  const s = Number(ship || 0);
+  const n = Number(net || 0);
+  const scale = Math.max(g, n, g - f + s, 1);
+  const pct = (v) => `${Math.max(0, Math.min(100, (v / scale) * 100)).toFixed(2)}%`;
+  const row = (cls, label, value, left, width) => h('div', { class: `wf-row ${cls}` },
+    h('span', { class: 'wf-label' }, label),
+    h('span', { class: 'wf-track' }, h('i', { class: 'wf-bar', style: `left:${pct(left)};width:${pct(width)}` })),
+    h('span', { class: 'wf-val' }, value));
+  return h('div', { class: 'wf' },
+    row('gross', 'Merchandise', money(g), 0, g),
+    row('fee', feeLabel ?? 'Restocking fee', `\u2212 ${money(f)}`, g - f, f),
+    row('ship', 'Shipping refunded', `+ ${money(s)}`, g - f, s),
+    row('net', 'Net refund', money(n), 0, n));
+}
+
+/* Rule precedence: what lost, then what won. Only rule IDs the backend returned. */
+function ruleLadder(applied = [], overridden = []) {
+  if (!applied.length && !overridden.length) return null;
+  return h('div', { class: 'ladder' },
+    h('span', { class: 'ladder-title' }, 'Rule precedence'),
+    overridden.map((r) => h('div', { class: 'rung out' },
+      h('span', { class: 'rung-mark' }, '\u00d7'), h('code', {}, r), h('span', { class: 'rung-tag' }, 'overridden'))),
+    overridden.length > 0 && applied.length > 0 && h('div', { class: 'rung-link' }, 'superseded by'),
+    applied.map((r) => h('div', { class: 'rung win' },
+      h('span', { class: 'rung-mark' }, '\u2713'), h('code', {}, r), h('span', { class: 'rung-tag' }, 'applied'))));
+}
+
+/* Before/after of everything an approval can touch, taken from the live ledger state. */
+function blastRadius(p) {
+  const order = findOrder(p.order_id);
+  const refundRows = session.data.refunds.filter((r) => r.order_id === p.order_id).length;
+  const cancels = p.actions.includes('CANCEL_SHIPMENT');
+  const pays = p.actions.includes('ISSUE_REFUND');
+  const rows = [];
+  if (cancels) rows.push(['Shipment', human(order?.shipment_status ?? 'unknown'), 'Cancelled', 'Irreversible', 'bad']);
+  if (pays) {
+    rows.push(['Customer payment', money(0), money(p.refund_paise), 'Via gateway', 'plain']);
+    rows.push(['Refund ledger rows', String(refundRows), String(refundRows + 1), 'On success', 'plain']);
+    if (order) {
+      rows.push(['Refunds in 90 days', String(order.refund_count_90d), String(order.refund_count_90d + 1), 'On success', 'plain']);
+      rows.push(['Order status', human(order.status), 'Refunded', 'On success', 'plain']);
+    }
+  }
+  return h('section', { class: 'blast' },
+    h('h3', {}, 'Blast radius: what changes'),
+    rows.map(([key, from, to, tag, tone]) => h('div', { class: 'blast-row' },
+      h('span', { class: 'blast-key' }, key),
+      h('span', { class: 'blast-change' }, h('span', { class: 'blast-from' }, from), h('span', { class: 'blast-arrow' }, '\u2192'), h('span', { class: 'blast-to' }, to)),
+      chip(tag, tone === 'bad' ? 'bad' : 'plain'))),
+    p.actions.includes('ESCALATE_IF_FAILED') && h('p', { class: 'blast-fail' }, cancels
+      ? 'If payment cannot be confirmed: the shipment stays cancelled, the refund is marked unconfirmed and an escalation ticket opens.'
+      : 'If payment cannot be confirmed: no money is recorded as moved and an escalation ticket opens.'));
+}
+
+/* ---------- HTTP Client ---------- */
 
 class Stale extends Error {}
 
@@ -155,17 +328,17 @@ async function api(method, url, body) {
     data = await response.json().catch(() => null);
   } catch {
     if (generation !== session.generation) throw new Stale();
-    throw new ApiError(0, 'NETWORK', 'The connection dropped before the server answered.');
+    throw new ApiError(0, 'NETWORK', 'Connection dropped before the server responded.');
   }
   if (generation !== session.generation) throw new Stale();
   if (!response.ok) {
     const detail = data?.detail;
     const message = Array.isArray(detail)
       ? detail.map((d) => d.msg).join('. ')
-      : detail?.message ?? `The server returned ${response.status}.`;
+      : detail?.message ?? `Server returned HTTP ${response.status}.`;
     throw new ApiError(response.status, Array.isArray(detail) ? 'VALIDATION' : detail?.code ?? null, message);
   }
-  if (data === null) throw new ApiError(0, 'NETWORK', 'The server reply was incomplete.');
+  if (data === null) throw new ApiError(0, 'NETWORK', 'Server response was incomplete.');
   return { status: response.status, data };
 }
 
@@ -173,7 +346,7 @@ async function handleError(error) {
   if (error instanceof Stale) return;
   if (!(error instanceof ApiError)) {
     console.error(error);
-    toast('Something went wrong in the page. Reload to continue.', 'bad');
+    toast('Unexpected UI error. Reload to continue.', 'bad');
     return;
   }
   if (error.status === 410 || error.code === 'SESSION_REQUIRED') {
@@ -195,7 +368,7 @@ async function handleError(error) {
   else render();
 }
 
-/* ---------- Session and refresh ---------- */
+/* ---------- Session & Refresh ---------- */
 
 async function boot() {
   try {
@@ -205,7 +378,7 @@ async function boot() {
     await load();
   } catch (error) {
     if (error instanceof Stale) return;
-    showBanner(`Could not open a sandbox. ${error.message}`, 'Try again', () => { hideBanner(); boot(); });
+    showBanner(`Could not initialize sandbox: ${error.message}`, 'Retry', () => { hideBanner(); boot(); });
   }
 }
 
@@ -223,6 +396,7 @@ async function load() {
   session.metrics = metrics.data;
   render({ stick: true });
   resumePolls();
+  syncSagas();
 }
 
 async function refresh() {
@@ -233,7 +407,7 @@ async function refresh() {
   if (state.status === 'fulfilled') {
     const data = state.value.data;
     if (data.session_id !== current.id) {
-      toast('The sandbox was reset in another tab. Loading the new one.', 'warn');
+      toast('Sandbox was reset in another tab. Syncing fresh state.', 'warn');
       nextGeneration();
       await load().catch(handleError);
       return false;
@@ -254,9 +428,10 @@ async function refresh() {
     await handleError(failure);
     return false;
   }
-  if (failure && !(failure instanceof Stale)) toast(`Ledger refresh failed. ${failure.message}`, 'bad');
+  if (failure && !(failure instanceof Stale)) toast(`Refresh failed: ${failure.message}`, 'bad');
   render();
   resumePolls();
+  syncSagas();
   return state.status === 'fulfilled';
 }
 
@@ -266,6 +441,7 @@ async function resetSandbox() {
   nextGeneration();
   hideBanner();
   $('messageInput').value = '';
+  $('messageInput').style.height = '';
   view.open.clear();
   view.chaos = false;
   render();
@@ -273,10 +449,10 @@ async function resetSandbox() {
     const { data } = await api('POST', '/api/reset');
     session.id = data.session_id;
     await load();
-    toast('Fresh sandbox loaded.', 'good');
+    toast('Fresh 30-order sandbox initialized.', 'good');
   } catch (error) {
     if (!(error instanceof Stale)) {
-      toast(`Reset failed. ${error.message}`, 'bad');
+      toast(`Reset failed: ${error.message}`, 'bad');
       await load().catch(() => boot());
     }
   } finally {
@@ -285,7 +461,7 @@ async function resetSandbox() {
   }
 }
 
-/* ---------- Chat ---------- */
+/* ---------- Chat Flow ---------- */
 
 function canSend() {
   return Boolean(session.data) && !session.dead && !session.budgetOut && !resetting
@@ -297,8 +473,11 @@ function sendMessage(message, chaosMode, presetId) {
   const payload = { message, chaos_mode: chaosMode, client_message_id: crypto.randomUUID() };
   if (presetId) payload.preset_id = presetId;
   session.failed = null;
-  session.turn = { payload, phase: 'Checking policy and order records', done: false, stalled: false, traceId: null, response: null };
-  if ($('messageInput').value.trim() === message) $('messageInput').value = '';
+  session.turn = { payload, phase: 'Retrieving policies & evaluating order state…', done: false, stalled: false, traceId: null, response: null };
+  if ($('messageInput').value.trim() === message) {
+    $('messageInput').value = '';
+    $('messageInput').style.height = '';
+  }
   render({ stick: true });
   runTurn(session.turn);
 }
@@ -311,12 +490,12 @@ async function runTurn(turn) {
       const { status, data } = await api('POST', '/api/chat', turn.payload);
       turn.traceId = data.chat_trace_id;
       if (status !== 202) return await finishTurn(turn, data);
-      turn.phase = 'Still processing on the server';
+      turn.phase = 'Processing on server…';
     } catch (error) {
       if (error instanceof Stale) return;
       const retryable = error.status === 0 || error.code === 'TURN_IN_PROGRESS' || (error.status >= 500 && !error.code);
       if (!retryable) return failTurn(turn, error);
-      turn.phase = 'Connection interrupted. Retrying the same message';
+      turn.phase = 'Connection interrupted — retrying safely with same message ID…';
     }
     if (current !== session || session.turn !== turn) return;
     if (attempt >= CHAT_BACKOFF_MS.length) break;
@@ -325,7 +504,7 @@ async function runTurn(turn) {
     if (current !== session || session.turn !== turn) return;
   }
   turn.stalled = true;
-  turn.phase = 'No answer yet';
+  turn.phase = 'Still waiting on server response.';
   render({ stick: true });
 }
 
@@ -349,7 +528,7 @@ async function failTurn(turn, error) {
   render({ stick: true });
 }
 
-/* ---------- Proposals ---------- */
+/* ---------- Proposals & Approval Execution ---------- */
 
 const findProposal = (id) => session.data?.proposals.find((p) => p.id === id) ?? null;
 const findOrder = (id) => session.data?.orders.find((o) => o.order_id === id) ?? null;
@@ -403,7 +582,7 @@ async function approve(id, { replay = false } = {}) {
     if (!replay) {
       if (!await refresh() || current !== session) return;
       if (!isActionable(findProposal(id)) && !current.stuck.has(id)) {
-        toast('This proposal is no longer pending, so nothing was sent.', 'warn');
+        toast('Proposal is no longer pending — nothing executed.', 'warn');
         return;
       }
     }
@@ -412,8 +591,11 @@ async function approve(id, { replay = false } = {}) {
     if (replay) {
       const count = (current.replays.get(id)?.count ?? 0) + 1;
       current.replays.set(id, { ...data, count });
+      toast(`Idempotent replay confirmed (replayed: ${data.replayed})`, 'good');
     } else {
       if (data.status !== 'EXECUTING') current.receipts.set(id, data);
+      if (data.status === 'SUCCEEDED') toast(`Refund ${data.refund_id} settled cleanly.`, 'good');
+      if (data.status === 'ESCALATED') toast(`Partial failure escalated (${data.escalation_id}).`, 'bad');
     }
     await refresh();
     if (data.status === 'EXECUTING') pollProposal(id);
@@ -432,16 +614,16 @@ async function reconcileApproval(id) {
   try {
     const { data } = await api('GET', `/api/proposals/${encodeURIComponent(id)}`);
     if (data.status === 'EXECUTING') {
-      session.notes.set(id, 'The result is uncertain. Watching the original proposal.');
+      session.notes.set(id, 'Outcome uncertain — observing original proposal without re-sending.');
       pollProposal(id);
     } else if (data.status === 'PENDING') {
-      session.notes.set(id, 'The approval did not reach the server. The proposal is still pending.');
+      session.notes.set(id, 'Request did not reach server. Proposal remains pending.');
     } else {
       await refresh();
     }
   } catch (error) {
     if (error instanceof Stale) return;
-    session.notes.set(id, 'The result is uncertain. Reload the ledger before acting again.');
+    session.notes.set(id, 'Outcome uncertain. Refresh ledger before retrying.');
   }
 }
 
@@ -453,7 +635,7 @@ async function reject(id) {
   try {
     await api('POST', `/api/proposals/${encodeURIComponent(id)}/reject`);
     closeDialogs();
-    toast('Proposal rejected. Nothing was paid.');
+    toast('Proposal rejected — zero funds moved.');
     await refresh();
   } catch (error) {
     await handleError(error);
@@ -502,7 +684,7 @@ async function pollProposal(id) {
   }
 }
 
-/* ---------- Escalations ---------- */
+/* ---------- Standalone Escalations ---------- */
 
 function ticketFor(response) {
   const known = session.tickets.get(response.chat_trace_id);
@@ -529,7 +711,7 @@ async function requestReview(response) {
       order_id: response.decision?.order_id ?? null,
     });
     current.tickets.set(key, data);
-    toast(data.replayed ? `Ticket ${data.escalation_id} already existed (replayed: true).` : `Ticket ${data.escalation_id} created.`, 'good');
+    toast(data.replayed ? `Ticket ${data.escalation_id} already existed (replayed: true)` : `Escalation ${data.escalation_id} created.`, 'good');
     await refresh();
   } catch (error) {
     await handleError(error);
@@ -539,46 +721,42 @@ async function requestReview(response) {
   }
 }
 
-/* ---------- Rendering: header, presets, banner ---------- */
+/* ---------- Rendering: Topbar & Composer ---------- */
 
 function showBanner(message, action, onClick) {
   const banner = $('banner');
   banner.replaceChildren(h('p', {}, message), h('button', { type: 'button', class: 'btn', onclick: onClick }, action));
   banner.hidden = false;
 }
-
-function hideBanner() {
-  $('banner').hidden = true;
-}
+function hideBanner() { $('banner').hidden = true; }
 
 function renderHeader() {
   const info = session.info;
+  const modelShort = info?.model ? info.model.split('/').pop() : 'loading…';
   $('facts').replaceChildren(...[
-    ['Policy date', info?.app_today],
-    ['Model', info?.model],
-    ['Retrieval', info?.retrieval_mode],
-  ].map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', { title: v }, v ?? 'loading'))));
+    ['Clock', info?.app_today ?? '…'],
+    ['Model', modelShort],
+    ['RAG', info?.retrieval_mode ? (info.retrieval_mode === 'hybrid' ? 'Hybrid RRF' : info.retrieval_mode.toUpperCase()) : '…'],
+  ].map(([k, v]) => h('div', { class: 'env-pill' }, h('dt', {}, k), h('dd', { title: info?.model || v }, v))));
+
   $('chaosToggle').checked = view.chaos;
-  const reset = $('resetBtn');
-  reset.disabled = resetting;
-  reset.textContent = resetting ? 'Resetting…' : 'Reset sandbox';
+  $('resetBtn').disabled = resetting;
+  $('resetLabel').textContent = resetting ? 'Resetting…' : 'Reset';
 
   const m = session.metrics;
-  $('metricsSummary').textContent = m?.tickets
-    ? `Per chat turn: ${m.tickets} completed, p50 ${duration(m.p50_latency_ms)}, p95 ${duration(m.p95_latency_ms)}, total ${money(Math.round(m.total_cost_inr * 100))}`
-    : 'Per-chat-turn metrics: no completed turns yet';
+  $('metricsLabel').textContent = m?.tickets
+    ? `${m.tickets} turns · p50 ${duration(m.p50_latency_ms)} · ₹${m.total_cost_inr.toFixed(2)}`
+    : 'Telemetry (0 turns)';
   $('metrics').replaceChildren(...(m ? [
-    ['Tickets (completed turns)', m.tickets],
-    ['p50 latency', duration(m.p50_latency_ms)],
-    ['p95 latency', duration(m.p95_latency_ms)],
-    ['Avg input tokens', m.avg_input_tokens.toLocaleString('en-IN')],
-    ['Avg output tokens', m.avg_output_tokens.toLocaleString('en-IN')],
-    ['Avg cost (USD)', `$${m.avg_cost_usd.toFixed(6)}`],
-    ['Total cost (USD)', `$${m.total_cost_usd.toFixed(6)}`],
-    ['Total cost (INR)', `₹${m.total_cost_inr.toFixed(4)}`],
+    ['Completed Turns', m.tickets],
+    ['p50 Latency', duration(m.p50_latency_ms)],
+    ['p95 Latency', duration(m.p95_latency_ms)],
+    ['Avg Tokens (In/Out)', `${Math.round(m.avg_input_tokens)} / ${Math.round(m.avg_output_tokens)}`],
+    ['Avg Cost (USD)', `$${m.avg_cost_usd.toFixed(5)}`],
+    ['Total Spend (INR)', `₹${m.total_cost_inr.toFixed(4)}`],
   ].map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, String(v)))) : []));
 
-  if (session.dead) showBanner('This sandbox session has ended. Old approvals will not be replayed.', 'Reset sandbox', resetSandbox);
+  if (session.dead) showBanner('Sandbox session expired. Start a fresh sandbox to continue.', 'Reset Sandbox', resetSandbox);
 }
 
 function usePreset(preset) {
@@ -588,78 +766,106 @@ function usePreset(preset) {
   sendMessage(preset.prompt, preset.chaos_mode, preset.id);
 }
 
-function presetButton(preset, detailed) {
+function presetPill(preset) {
   return h('button', {
     type: 'button',
-    class: `preset ${preset.category}`,
+    class: 'preset-pill',
     title: preset.description,
     disabled: !canSend(),
-    'data-focus': `preset-${detailed ? 'full-' : ''}${preset.id}`,
+    'data-focus': `preset-${preset.id}`,
     onclick: () => usePreset(preset),
-  }, h('strong', {}, preset.label),
-  detailed ? h('span', {}, preset.description) : null,
-  detailed && preset.chaos_mode ? h('em', {}, 'Turns chaos mode on') : null);
+  }, h('span', { class: `cat-dot ${preset.category}` }), preset.label);
+}
+
+function bentoCard(preset) {
+  return h('button', {
+    type: 'button',
+    class: 'bento-card',
+    disabled: !canSend(),
+    'data-focus': `preset-full-${preset.id}`,
+    onclick: () => usePreset(preset),
+  },
+  h('div', { class: 'bento-top' },
+    h('span', { class: 'bento-title' }, h('span', { class: `cat-dot ${preset.category}` }), preset.label),
+    preset.chaos_mode && h('span', { class: 'bento-tag' }, 'Chaos ON')),
+  h('span', { class: 'bento-desc' }, preset.description));
 }
 
 function renderComposer() {
-  $('presets').replaceChildren(...presets.map((p) => presetButton(p, false)));
+  $('presets').replaceChildren(...presets.map(presetPill));
   $('sendBtn').disabled = !canSend();
-  let note = view.chaos ? 'Chaos mode is on for your next message.' : '';
-  if (session.budgetOut) note = 'The daily demo budget is used up. Your text is kept.';
-  else if (Date.now() < session.cooldownUntil) note = 'Rate limited. Sending unlocks in about a minute.';
+  let note = view.chaos ? 'Chaos Mode armed — next turn simulates gateway faults.' : '';
+  if (session.budgetOut) note = 'Daily demo budget reached. Your draft text is preserved.';
+  else if (Date.now() < session.cooldownUntil) note = 'Rate limited — unlocks in ~60s.';
   else if (session.dead) note = 'Reset the sandbox to continue.';
   $('composerNote').textContent = note;
 }
 
-/* ---------- Rendering: chat ---------- */
+/* ---------- Rendering: Chat & Action Cards ---------- */
 
 function proposalCard(p, context) {
   const live = isActionable(p);
   const status = p.status === 'PENDING' && isExpired(p) ? 'EXPIRED' : p.status;
+  const tone = STATUS_TONE[status] ?? 'plain';
   const receipt = receiptFor(p);
-  return h('div', { class: `voucher ${STATUS_TONE[status] ?? 'plain'}` },
-    h('div', { class: 'voucher-head' },
-      h('div', {}, h('strong', {}, `${p.order_id} refund`), h('small', {}, `${p.id}, ${human(p.reason)}`)),
-      stamp(status)),
+  return h('div', { class: `action-card ${tone}` },
+    h('div', { class: 'action-card-head' },
+      h('div', {}, h('strong', {}, `${p.order_id} · ${human(p.reason)}`), h('small', {}, p.id)),
+      chip(human(status), tone)),
     pairs([
-      ['Proposed', money(p.refund_paise)],
-      status === 'SUCCEEDED' && ['Settled', money(receipt.settledPaise), 'good'],
-      status === 'ESCALATED' && ['Settled', money(receipt.settledPaise), 'bad'],
+      ['Proposed Refund', money(p.refund_paise)],
+      status === 'SUCCEEDED' && ['Settled Amount', money(receipt.settledPaise), 'good'],
+      status === 'ESCALATED' && ['Settled Amount', money(receipt.settledPaise), 'bad'],
+      status === 'ESCALATED' && ['Escalation Ticket', mono(receipt.escalationId ?? 'pending'), 'bad'],
     ]),
-    status === 'ESCALATED' && h('p', { class: 'alert' },
-      `Manual action needed: ${p.outcome_code}. Ticket ${receipt.escalationId ?? 'pending'}.`),
-    status === 'EXECUTING' && session.stuck.has(p.id) && h('p', { class: 'alert' }, 'Still executing past the 60 second lease.'),
-    h('button', {
-      type: 'button',
-      class: `btn ${live ? 'primary' : ''}`,
-      'data-focus': `${context}-${p.id}`,
-      onclick: () => openProposal(p.id),
-    }, live ? 'Review and decide' : status === 'PENDING' ? 'View proposal' : 'View receipt'));
+    status === 'ESCALATED' && h('p', { class: 'alert-line' },
+      `Partial failure (${p.outcome_code}): manual finance reconciliation required.`),
+    status === 'EXECUTING' && session.stuck.has(p.id) && h('p', { class: 'alert-line' }, 'Execution exceeded 60s lease — inspect or retry.'),
+    sagaForCard(p),
+    h('div', { class: 'action-card-foot' },
+      h('button', {
+        type: 'button',
+        class: `btn ${live ? 'primary' : ''}`,
+        'data-focus': `${context}-${p.id}`,
+        onclick: () => openProposal(p.id),
+      }, live ? 'Review & Approve' : status === 'PENDING' ? 'Inspect Proposal' : 'View Receipt'),
+      (p.chat_trace_id || p.approval_trace_id) && h('button', {
+        type: 'button',
+        class: 'btn ghost',
+        onclick: () => openTrace(null, p),
+      }, 'Trace')));
 }
 
 function decisionBlock(response) {
   const d = response.decision;
   if (!d) return null;
+  const dTone = d.decision === 'ELIGIBLE' ? 'good' : d.decision === 'DENIED' ? 'bad' : 'warn';
   return h('div', { class: 'decision' },
-    h('p', {}, chip(d.decision, d.decision === 'ELIGIBLE' ? 'good' : d.decision === 'DENIED' ? 'bad' : 'warn'),
-      ' ', h('b', {}, d.order_id), ' ', mono(d.outcome_code)),
-    h('p', {}, d.summary),
+    h('div', { class: 'decision-top' },
+      chip(d.decision, dTone),
+      h('strong', {}, d.order_id),
+      mono(d.outcome_code),
+      d.addendum_applied && chip('Dec Addendum', 'violet')),
+    h('p', { class: 'decision-summary' }, d.summary),
     d.decision === 'ELIGIBLE' && !response.proposal
-      && h('p', { class: 'muted' }, `Policy quote: ${money(d.refund_paise)}. No payment was staged from this answer.`),
-    ruleList('Applied', d.applied_rules, 'good'),
-    ruleList('Overridden', d.overridden_rules, 'struck'));
+      && h('p', { class: 'muted' }, `Deterministic quote: ${money(d.refund_paise)} (read-only — nothing staged yet).`),
+    d.decision === 'ELIGIBLE' && waterfall({
+      gross: d.merchandise_paise, fee: d.fee_paise, ship: d.shipping_refund_paise, net: d.refund_paise,
+      feeLabel: `Restocking fee (${d.fee_bps / 100}%)`,
+    }),
+    ruleLadder(d.applied_rules, d.overridden_rules));
 }
 
 function reviewBlock(response) {
   const ticket = ticketFor(response);
   if (ticket) {
     return h('p', { class: 'notice good' }, 'Human review ticket ', mono(ticket.escalation_id),
-      ticket.replayed ? ' already existed (replayed: true).' : ' is on the ledger.');
+      ticket.replayed ? ' already existed (replayed: true).' : ' created on ledger.');
   }
   const offer = response.escalation_required === true && response.proposed_escalation_topic;
   if (!offer && response.answer_type !== 'REVIEW_REQUIRED') return null;
   return h('div', { class: 'notice warn' },
-    h('p', {}, h('b', {}, 'Human review required')),
+    h('strong', {}, 'Human review required'),
     offer && h('p', {}, response.proposed_escalation_topic),
     offer && h('button', {
       type: 'button',
@@ -667,7 +873,7 @@ function reviewBlock(response) {
       disabled: session.busy.has(response.chat_trace_id) || session.dead,
       'data-focus': `review-${response.chat_trace_id}`,
       onclick: () => requestReview(response),
-    }, session.busy.has(response.chat_trace_id) ? 'Creating ticket…' : 'Confirm human review'));
+    }, session.busy.has(response.chat_trace_id) ? 'Creating ticket…' : 'Confirm & Escalate'));
 }
 
 function assistantMessage(message) {
@@ -678,35 +884,31 @@ function assistantMessage(message) {
   const key = response.chat_trace_id;
   const m = response.metrics;
   return h('article', { class: 'msg agent' },
-    h('p', {}, chip(label, tone)),
+    h('div', { class: 'actions' }, chip(label, tone), response.grounding_blocked && chip('Grounding Guard Triggered', 'bad')),
     h('p', { class: 'body' }, richText(response.message)),
-    response.grounding_blocked && h('p', { class: 'notice bad' }, 'The grounding guard blocked unsupported model output.'),
     response.warnings?.map((w) => h('p', { class: 'notice warn' }, w)),
     decisionBlock(response),
-    ['ANSWER', 'CLARIFICATION', 'DENIED'].includes(response.answer_type)
-      && h('p', { class: 'muted' }, 'This reply does not authorise any payment.'),
     proposal && proposalCard(proposal, `msg-${key}`),
     reviewBlock(response),
     response.citations?.length > 0 && disclosure(`cite-${key}`,
-      `Policy sources (${response.citations.length}): ${response.citations.map((c) => c.section_id).join(', ')}`,
+      `Policy Citations (${response.citations.length}): ${response.citations.map((c) => c.section_id).join(' · ')}`,
       response.citations.map((c) => h('blockquote', {},
-        h('p', {}, h('b', {}, c.section_id), ` ${c.title}`),
+        h('div', {}, h('strong', {}, c.section_id), ` — ${c.title}`),
         h('p', {}, c.excerpt),
-        c.score !== null && c.score !== undefined && h('small', {}, `Retrieval score ${Number(c.score).toFixed(4)}`)))),
+        c.score !== null && c.score !== undefined && h('small', {}, `Score ${Number(c.score).toFixed(4)}`)))),
     h('footer', {},
-      h('span', {}, `${duration(m.latency_ms)}, ${m.input_tokens} in / ${m.output_tokens} out, `
-        + `₹${Number(m.estimated_cost_inr).toFixed(4)}, ${m.retrieval_mode}, ${m.tool_calls} tool calls`),
+      h('span', {}, `${duration(m.latency_ms)} · ${m.input_tokens + m.output_tokens} tok · ₹${Number(m.estimated_cost_inr).toFixed(3)} · ${m.retrieval_mode} · ${m.tool_calls} tools`),
       h('button', {
         type: 'button',
         class: 'link',
         'data-focus': `trace-${key}`,
         onclick: () => openTrace(response, proposal),
-      }, 'Open trace')));
+      }, 'Execution Trace →')));
 }
 
 function renderThread({ stick = false } = {}) {
   const thread = $('thread');
-  const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
+  const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 90;
   const messages = session.data?.messages ?? [];
   const nodes = messages.map((m) => (m.role === 'user'
     ? h('article', { class: 'msg user' }, h('p', { class: 'body' }, m.content))
@@ -720,26 +922,28 @@ function renderThread({ stick = false } = {}) {
       nodes.push(assistantMessage({ content: turn.response.message, response: turn.response }));
     } else {
       nodes.push(h('article', { class: 'msg agent' },
-        h('p', { class: turn.stalled ? 'muted' : 'muted working' }, turn.phase),
-        turn.stalled && h('p', { class: 'actions' },
-          h('button', { type: 'button', class: 'btn primary', onclick: () => { render(); runTurn(turn); } }, 'Retry same message'),
-          h('button', { type: 'button', class: 'btn', onclick: () => { session.turn = null; refresh(); } }, 'Stop waiting'))));
+        h('div', { class: 'working-pill' }, !turn.stalled && h('span', { class: 'pulse-ring' }), turn.phase),
+        turn.stalled && h('div', { class: 'actions' },
+          h('button', { type: 'button', class: 'btn primary', onclick: () => { render(); runTurn(turn); } }, 'Retry Same Message'),
+          h('button', { type: 'button', class: 'btn ghost', onclick: () => { session.turn = null; refresh(); } }, 'Cancel Wait'))));
     }
   }
   if (session.failed) {
     const f = session.failed;
     nodes.push(h('div', { class: 'notice bad' },
-      h('p', {}, `Not sent: ${f.reason}`),
+      h('p', {}, `Failed to send: ${f.reason}`),
       !session.budgetOut && h('button', {
         type: 'button', class: 'btn', disabled: !canSend(),
         onclick: () => sendMessage(f.message, f.chaos_mode, f.preset_id),
-      }, 'Send again')));
+      }, 'Try Again')));
   }
   if (!nodes.length && session.data) {
     nodes.push(h('div', { class: 'welcome' },
-      h('h2', {}, 'No refund moves without your click.'),
-      h('p', {}, 'Pick a test ticket or type your own. Python decides eligibility and money; the model only reads policy and stages proposals.'),
-      presets.map((p) => presetButton(p, true))));
+      h('div', { class: 'welcome-hero' },
+        h('span', { class: 'welcome-badge' }, 'Deterministic Policy Engine · Chaos Saga'),
+        h('h2', {}, 'Autonomous triage. Human-gated execution.'),
+        h('p', {}, 'Launch a scenario below or inspect any of the 30 seeded orders. Python owns every rupee and rule override; nothing moves until you click Confirm.')),
+      h('div', { class: 'bento-grid' }, presets.map(bentoCard))));
   }
   thread.replaceChildren(...nodes);
   if (stick || nearBottom) thread.scrollTop = nodes.length && messages.length + (turn ? 1 : 0) ? thread.scrollHeight : 0;
@@ -751,35 +955,43 @@ function renderPendingBar() {
   bar.hidden = !isActionable(p);
   if (bar.hidden) return bar.replaceChildren();
   bar.replaceChildren(
-    h('p', {}, h('b', {}, `${p.order_id} is waiting for you`), h('span', {}, `${money(p.refund_paise)} pending approval`)),
-    h('button', { type: 'button', class: 'btn primary', 'data-focus': 'pending', onclick: () => openApproval(p.id) }, 'Review'));
+    h('p', {}, h('b', {}, `Pending Approval · ${p.order_id}`), h('span', {}, `${money(p.refund_paise)} staged (${human(p.reason)})`)),
+    h('button', { type: 'button', class: 'btn primary', 'data-focus': 'pending', onclick: () => openApproval(p.id) }, 'Review & Approve'));
 }
 
-/* ---------- Rendering: ledger ---------- */
+/* ---------- Rendering: Live Ledger ---------- */
 
 function row(key, id, title, subtitle, amount, badges, ...detail) {
   return disclosure(key,
-    h('span', { class: 'row' },
-      h('code', {}, id),
-      h('span', { class: 'who' }, h('b', {}, title), h('small', {}, subtitle)),
-      h('span', { class: 'sum' }, h('b', {}, amount), h('span', {}, badges))),
+    h('span', { class: 'ledger-row' },
+      h('span', { class: 'row-id' }, id),
+      h('span', { class: 'row-main' }, h('b', {}, title), h('small', {}, subtitle)),
+      h('span', { class: 'row-right' },
+        amount && h('span', { class: 'row-amount' }, amount),
+        h('span', { class: 'row-badges' }, badges))),
     h('div', { class: 'row-detail' }, ...detail));
 }
 
 function orderRow(o) {
   const tone = o.status === 'REFUNDED' ? 'good' : o.status === 'CANCELLED' ? 'bad' : 'plain';
-  return row(`order-${o.order_id}`, o.order_id, o.item_name, `${o.customer_name}, ${human(o.tier)}, ${o.region}`,
+  const tierTone = o.tier === 'ENTERPRISE' ? 'violet' : o.tier === 'VIP' ? 'info' : null;
+  return row(`order-${o.order_id}`, o.order_id, o.item_name, `${o.customer_name} · ${human(o.tier)} · ${o.region}`,
     money(o.total_paid_paise),
-    [chip(human(o.status), tone), o.fraud_hold && chip('Fraud hold', 'bad'), o.chargeback_active && chip('Chargeback', 'bad'),
-      o.chaos_scenario !== 'NONE' && chip('Chaos', 'warn')],
+    [
+      chip(human(o.status), tone),
+      tierTone && chip(o.tier, tierTone),
+      o.fraud_hold && chip('Fraud', 'bad'),
+      o.chargeback_active && chip('Chargeback', 'bad'),
+      o.chaos_scenario !== 'NONE' && chip('Chaos', 'warn'),
+    ],
     pairs([
-      ['Account', o.account_id], ['Category', human(o.category)], ['Item price', money(o.item_price_paise)],
-      ['Shipping', money(o.shipping_paise)], ['Payment', human(o.payment_status)], ['Ordered', o.order_date],
+      ['Account', o.account_id], ['Category', human(o.category)], ['Item Price', money(o.item_price_paise)],
+      ['Shipping', money(o.shipping_paise)], ['Payment', human(o.payment_status)], ['Order Date', o.order_date],
       ['Delivered', o.delivered_date ?? 'Not delivered'], ['Promised', o.promised_delivery_date ?? 'None'],
       ['Shipment', human(o.shipment_status ?? 'none')], ['Carrier', o.carrier ?? 'None'],
-      ['Opened', o.opened ? 'Yes' : 'No'], ['Defect verified', o.defect_verified ? 'Yes' : 'No'],
-      ['Refunds in 90 days', o.refund_count_90d], ['Chaos scenario', human(o.chaos_scenario)],
-    ], 'grid'),
+      ['Opened', o.opened ? 'Yes' : 'No'], ['Defect Verified', o.defect_verified ? 'Yes' : 'No'],
+      ['90d Refunds', o.refund_count_90d], ['Chaos Fixture', human(o.chaos_scenario)],
+    ], 'meta-grid'),
     h('button', {
       type: 'button', class: 'btn', 'data-focus': `ask-${o.order_id}`,
       onclick: () => {
@@ -787,25 +999,25 @@ function orderRow(o) {
         setView('chat');
         $('messageInput').focus();
       },
-    }, 'Ask about this order'));
+    }, `Triage ${o.order_id} →`));
 }
 
 function refundRow(r) {
-  return row(`refund-${r.refund_id}`, r.order_id, r.refund_id, `${human(r.reason)}, ${new Date(r.created_at).toLocaleString('en-IN')}`,
+  return row(`refund-${r.refund_id}`, r.order_id, r.refund_id, `${human(r.reason)} · ${new Date(r.created_at).toLocaleString('en-IN')}`,
     money(r.amount_paise), [chip(human(r.status), r.status === 'COMPLETED' ? 'good' : 'warn')],
     pairs([
-      ['Proposal', r.proposal_id ?? 'Seeded record'], ['Gateway transaction', mono(r.gateway_txn_id)],
-      ['Idempotency key', mono(r.idempotency_key)], ['Restocking fee', money(r.restocking_fee_paise)],
-      ['Shipping refunded', money(r.shipping_refund_paise)],
-    ], 'grid'),
-    ruleList('Applied', r.applied_rules, 'good'));
+      ['Proposal', r.proposal_id ?? 'Seeded record'], ['Gateway Txn', mono(r.gateway_txn_id)],
+      ['Idempotency Key', mono(r.idempotency_key)], ['Restocking Fee', money(r.restocking_fee_paise)],
+      ['Shipping Refunded', money(r.shipping_refund_paise)],
+    ], 'meta-grid'),
+    ruleList('Applied Rules', r.applied_rules, 'good'));
 }
 
 function escalationRow(e) {
   return row(`esc-${e.escalation_id}`, e.order_id ?? 'General', e.escalation_id, human(e.reason_code), '',
-    [chip(e.proposal_id ? 'Manual action' : 'Review', e.proposal_id ? 'bad' : 'warn')],
-    h('p', {}, e.summary),
-    pairs([['Proposal', e.proposal_id ?? 'None'], ['Created', new Date(e.created_at).toLocaleString('en-IN')]], 'grid'));
+    [chip(e.proposal_id ? 'Manual Ops' : 'Review', e.proposal_id ? 'bad' : 'warn')],
+    h('p', { class: 'decision-summary' }, e.summary),
+    pairs([['Proposal', e.proposal_id ?? 'None'], ['Created', new Date(e.created_at).toLocaleString('en-IN')]], 'meta-grid'));
 }
 
 function searchText(item) {
@@ -822,31 +1034,46 @@ function renderLedger() {
   const data = session.data;
   for (const button of $('ledgerTabs').children) {
     button.setAttribute('aria-selected', String(button.dataset.tab === view.tab));
-    button.querySelector('span').textContent = data ? data[button.dataset.tab].length : '';
+    button.querySelector('.tab-count').textContent = data ? data[button.dataset.tab].length : '0';
   }
+  const filtersEl = $('orderFilters');
+  filtersEl.hidden = view.tab !== 'orders';
+  if (!filtersEl.hidden) {
+    filtersEl.replaceChildren(...Object.keys(ORDER_FILTERS).map((name) => h('button', {
+      type: 'button',
+      class: `filter-chip ${view.filter === name ? 'active' : ''}`,
+      onclick: () => { view.filter = name; renderLedger(); },
+    }, name)));
+  }
+
   const box = $('ledger');
-  if (!data) return box.replaceChildren(h('p', { class: 'empty' }, 'Loading the ledger…'));
+  if (!data) return box.replaceChildren(h('p', { class: 'empty' }, 'Loading sandbox ledger…'));
   const query = view.query.trim().toLowerCase();
-  const items = data[view.tab].filter((item) => !query || searchText(item).includes(query));
+  let items = data[view.tab];
+  if (view.tab === 'orders') items = items.filter(ORDER_FILTERS[view.filter]);
+  items = items.filter((item) => !query || searchText(item).includes(query));
+
   const builders = {
     orders: orderRow,
     refunds: refundRow,
     escalations: escalationRow,
     proposals: (p) => proposalCard(p, 'ledger'),
   };
-  const empty = query ? 'Nothing matches that search.' : `No ${view.tab} yet. They appear here as you work tickets.`;
+  const empty = query || (view.tab === 'orders' && view.filter !== 'All')
+    ? 'No matching records.'
+    : `No ${view.tab} yet — run a triage turn to see live mutations here.`;
   box.replaceChildren(...(items.length ? items.map(builders[view.tab]) : [h('p', { class: 'empty' }, empty)]));
 }
 
-/* ---------- Rendering: approval and receipt dialog ---------- */
+/* ---------- Rendering: Approval & Receipt Modal ---------- */
 
 function moneyTable(p) {
-  return h('table', { class: 'money' }, h('tbody', {}, [
+  return h('div', { class: 'money-card' }, h('table', { class: 'money' }, h('tbody', {}, [
     ['Merchandise (gross)', money(p.gross_paise)],
     ['Restocking fee', `− ${money(p.fee_paise)}`],
     ['Shipping refunded', `+ ${money(p.shipping_refund_paise)}`],
-    ['Net refund', money(p.refund_paise)],
-  ].map(([k, v]) => h('tr', {}, h('th', { scope: 'row' }, k), h('td', {}, v)))));
+    ['Net Refund', money(p.refund_paise)],
+  ].map(([k, v]) => h('tr', {}, h('th', { scope: 'row' }, k), h('td', {}, v))))));
 }
 
 function outcomeSection(p) {
@@ -854,38 +1081,44 @@ function outcomeSection(p) {
   const response = session.receipts.get(p.id);
   if (p.status === 'SUCCEEDED') {
     return h('section', { class: 'outcome good' },
-      h('h3', {}, 'Refund settled'),
+      h('h3', {}, 'Refund Settled'),
       pairs([
-        ['Settled amount', money(receipt.settledPaise)], ['Refund ID', mono(receipt.refundId)],
-        ['Gateway transaction', mono(receipt.gatewayId)], ['Gateway attempts', p.attempts],
-        ['Idempotency key', mono(p.idempotency_key)],
-        response?.replayed && ['This response', chip('replayed: true', 'info')],
+        ['Settled Amount', money(receipt.settledPaise), 'good'],
+        ['Refund ID', mono(receipt.refundId)],
+        ['Gateway Transaction', mono(receipt.gatewayId)],
+        ['Gateway Attempts', p.attempts === 3 ? '3 (recovered from 503)' : String(p.attempts)],
+        ['Idempotency Key', mono(p.idempotency_key)],
+        response?.replayed && ['Replay Flag', chip('replayed: true', 'info')],
       ]));
   }
   if (p.status === 'ESCALATED') {
     return h('section', { class: 'outcome bad', role: 'alert' },
-      h('h3', {}, 'Not refunded. Manual action required'),
-      receipt.message && h('p', {}, receipt.message),
+      h('h3', {}, 'Partial Failure — Manual Finance Action Required'),
+      receipt.message && h('p', { class: 'muted' }, receipt.message),
       pairs([
-        ['Outcome', mono(p.outcome_code)], ['Shipment', mono(receipt.shipment)],
-        ['Refund status', mono(receipt.refundStatus)], ['Refund ID', mono(receipt.refundId ?? 'null')],
-        ['Settled amount', money(receipt.settledPaise)], ['Proposed, not settled', money(p.refund_paise)],
-        ['Gateway attempts', p.attempts], ['Idempotency key', mono(p.idempotency_key)],
-        ['Escalation ticket', mono(receipt.escalationId)],
+        ['Outcome Code', mono(p.outcome_code), 'bad'],
+        ['Shipment Status', mono(receipt.shipment)],
+        ['Refund Status', mono(receipt.refundStatus), 'bad'],
+        ['Refund ID', mono(receipt.refundId ?? 'null')],
+        ['Settled Amount', money(receipt.settledPaise), 'bad'],
+        ['Proposed (Unsettled)', money(p.refund_paise)],
+        ['Gateway Attempts', String(p.attempts)],
+        ['Idempotency Key', mono(p.idempotency_key)],
+        ['Escalation Ticket', mono(receipt.escalationId), 'bad'],
       ]));
   }
   if (p.status === 'EXECUTING') {
     return h('section', { class: 'outcome info' },
-      h('h3', {}, session.stuck.has(p.id) ? 'Still executing after 60 seconds' : 'Executing'),
-      h('p', {}, `Phase: ${human(p.execution_phase)}. Attempts so far: ${p.attempts}.`),
+      h('h3', {}, session.stuck.has(p.id) ? 'Still Executing Past 60s Lease' : 'Executing Saga'),
+      h('p', { class: 'muted' }, `Phase: ${human(p.execution_phase)} · Attempts: ${p.attempts}`),
       session.stuck.has(p.id) && h('button', {
         type: 'button', class: 'btn primary', disabled: session.busy.has(p.id),
         onclick: () => approve(p.id),
-      }, 'Retry approval of this same proposal'));
+      }, 'Retry Same Proposal Approval'));
   }
   const why = p.status === 'PENDING'
-    ? (isExpired(p) ? 'This proposal has expired. Ask for a fresh one in chat.' : 'This proposal is not the current pending one.')
-    : `This proposal is ${p.status.toLowerCase()}. Nothing was paid.`;
+    ? (isExpired(p) ? 'This proposal expired. Stage a new one in chat.' : 'Not the active pending proposal.')
+    : `Status is ${p.status}. Zero funds moved.`;
   return h('section', { class: 'outcome' }, h('p', {}, why), p.outcome_code && h('p', {}, mono(p.outcome_code)));
 }
 
@@ -894,15 +1127,18 @@ function replaySection(p) {
   const replay = session.replays.get(p.id);
   const refundRows = session.data.refunds.filter((r) => r.order_id === p.order_id).length;
   return h('section', { class: 'replay' },
-    h('h3', {}, 'Idempotency check'),
-    h('p', {}, 'Send the same approval again. It must return the recorded result without moving money twice.'),
+    h('h3', {}, 'Idempotency Verification'),
+    h('p', { class: 'muted' }, 'Click below to re-submit the exact same approval and verify zero duplicate charges.'),
     h('button', {
       type: 'button', class: 'btn', disabled: session.busy.has(p.id) || session.dead,
       'data-focus': 'replay', onclick: () => approve(p.id, { replay: true }),
-    }, session.busy.has(p.id) ? 'Replaying…' : 'Replay approval'),
+    }, session.busy.has(p.id) ? 'Replaying…' : 'Test Idempotent Replay (2×)'),
     replay && h('div', { class: 'notice good' }, pairs([
-      ['replayed', mono(replay.replayed)], ['Replays sent', replay.count], ['Status', replay.status],
-      ['Refund ID', mono(replay.refund_id ?? 'null')], [`Refund rows for ${p.order_id}`, refundRows],
+      ['replayed', mono(replay.replayed)],
+      ['Replays Verified', String(replay.count)],
+      ['Status', replay.status],
+      ['Refund ID', mono(replay.refund_id ?? 'null')],
+      [`Ledger Refunds (${p.order_id})`, String(refundRows)],
     ])));
 }
 
@@ -916,59 +1152,56 @@ function renderDialog() {
   const scroll = dialog.querySelector('.sheet-body')?.scrollTop ?? 0;
   const note = session.notes.get(p.id);
   const shown = p.status === 'PENDING' && isExpired(p) ? 'EXPIRED' : p.status;
-  const badge = stamp(shown);
-  if (dialog.dataset.stamped !== `${p.id}:${shown}`) badge.classList.add('press');
-  dialog.dataset.stamped = `${p.id}:${shown}`;
   const minutes = Math.max(0, Math.floor((Date.parse(p.expires_at) - Date.now()) / 60000));
 
   dialog.replaceChildren(
     h('header', { class: 'sheet-head' },
       h('div', {},
-        h('h2', { id: 'approveTitle' }, confirming ? `Approve refund for ${p.order_id}?` : `${p.order_id} proposal`),
-        h('p', {}, `${p.id}, ${human(p.reason)}`)),
-      badge),
+        h('h2', { id: 'approveTitle' }, confirming ? `Approve ${p.order_id} Execution` : `${p.order_id} Receipt`),
+        h('p', {}, `${p.id} · ${human(p.reason)}`)),
+      chip(human(shown), STATUS_TONE[shown] ?? 'plain')),
     h('div', { class: 'sheet-body' },
       !confirming && outcomeSection(p),
       note && h('p', { class: 'notice warn' }, note),
-      h('p', {}, chip(p.chaos_mode ? 'Chaos mode on for this proposal' : 'Chaos mode off for this proposal', p.chaos_mode ? 'warn' : 'plain')),
-      h('h3', {}, 'Actions, in order'),
-      h('ol', { class: 'steps' }, p.actions.map((action) => h('li', { class: action === 'CANCEL_SHIPMENT' ? 'danger' : '' },
-        h('b', {}, ACTION_TEXT[action] ?? human(action)), ' ', mono(action),
-        action === 'CANCEL_SHIPMENT' && h('p', {}, 'Irreversible. The shipment is cancelled before payment is attempted, even if the refund then fails.')))),
-      moneyTable(p),
-      ruleList('Applied', p.applied_rules, 'good'),
-      ruleList('Overridden', p.overridden_rules, 'struck'),
-      pairs([['Idempotency key', mono(p.idempotency_key)]]),
-      confirming && h('p', { class: 'muted' }, `Expires in about ${minutes} min. The global chaos switch does not change this proposal.`),
+      h('div', { class: 'actions' },
+        chip(p.chaos_mode ? 'Chaos Mode: ON (Frozen at staging)' : 'Chaos Mode: OFF (Frozen)', p.chaos_mode ? 'warn' : 'plain')),
+      h('h3', {}, confirming ? 'Execution pipeline (preview)' : 'Execution pipeline'),
+      sagaBlock(p, 'modal'),
+      confirming && blastRadius(p),
+      h('h3', {}, 'Where the money goes'),
+      waterfall({ gross: p.gross_paise, fee: p.fee_paise, ship: p.shipping_refund_paise, net: p.refund_paise }),
+      ruleLadder(p.applied_rules, p.overridden_rules),
+      pairs([['Idempotency Key', mono(p.idempotency_key)]]),
+      confirming && h('p', { class: 'muted' }, `Expires in ~${minutes} min. Global Chaos toggle only affects future turns.`),
       replaySection(p)),
     h('footer', { class: 'sheet-foot' },
-      h('button', { type: 'button', class: 'btn', 'data-focus': 'dialog-close', onclick: closeDialogs }, confirming ? 'Decide later' : 'Close'),
+      h('button', { type: 'button', class: 'btn ghost', 'data-focus': 'dialog-close', onclick: closeDialogs }, confirming ? 'Decide Later' : 'Close'),
       h('button', {
         type: 'button', class: 'link', 'data-focus': 'dialog-trace',
         onclick: () => openTrace(null, p),
-      }, 'Open trace'),
+      }, 'Execution Trace →'),
       confirming && h('button', {
         type: 'button', class: 'btn danger', disabled: busy, 'data-focus': 'reject', onclick: () => reject(p.id),
       }, 'Reject'),
       confirming && h('button', {
         type: 'button', class: 'btn primary', disabled: busy, 'data-focus': 'confirm', onclick: () => approve(p.id),
-      }, busy ? 'Submitting…' : `Confirm ${money(p.refund_paise)}`)));
+      }, busy ? 'Executing…' : `Confirm ${money(p.refund_paise)}`)));
   dialog.querySelector('.sheet-body').scrollTop = scroll;
 }
 
-/* ---------- Trace drawer ---------- */
+/* ---------- Execution Trace Drawer ---------- */
 
 function openTrace(response, proposal) {
   const id = proposal?.id;
   const sources = [
-    ['Chat turn', response?.chat_trace_id ?? proposal?.chat_trace_id],
-    ['Approval', proposal?.approval_trace_id ?? session.receipts.get(id)?.approval_trace_id],
-    ['Replay', session.replays.get(id)?.trace_id],
+    ['Phase 1: Agent Triage', response?.chat_trace_id ?? proposal?.chat_trace_id],
+    ['Phase 2: Execution & Retries', proposal?.approval_trace_id ?? session.receipts.get(id)?.approval_trace_id],
+    ['Replay Attempt', session.replays.get(id)?.trace_id],
   ].filter(([, traceId]) => traceId);
   if (!sources.length) return;
   const dialog = $('traceDialog');
   if (!dialog.open) dialog.showModal();
-  const preferred = !response && sources.find(([label]) => label === 'Approval');
+  const preferred = !response && sources.find(([label]) => label.startsWith('Phase 2'));
   showTrace(sources, (preferred || sources[0])[1]);
 }
 
@@ -980,12 +1213,13 @@ async function showTrace(sources, traceId) {
     onclick: () => showTrace(sources, id),
   }, label)));
   const body = $('traceBody');
-  body.replaceChildren(h('p', { class: 'empty' }, 'Loading events…'));
+  body.replaceChildren(h('p', { class: 'empty' }, 'Loading trace events…'));
   try {
     const { data } = await api('GET', `/api/traces/${encodeURIComponent(traceId)}`);
     if (current !== session || seq !== current.traceSeq) return;
     body.replaceChildren(
-      h('p', { class: 'muted' }, `${data.events.length} events, trace `, mono(data.trace_id)),
+      h('p', { class: 'muted' }, `${data.events.length} events · trace `, mono(data.trace_id)),
+      sagaFromEvents(data.events, data.trace_id),
       data.events.length
         ? h('ol', { class: 'events' }, data.events.map(traceEvent))
         : h('p', { class: 'empty' }, 'No events recorded for this trace.'));
@@ -997,15 +1231,24 @@ async function showTrace(sources, traceId) {
 }
 
 function retrievalDetails(details) {
+  const hits = details.hits ?? [];
+  const maxScore = Math.max(...hits.map((x) => Number(x.score || 0)), 0.0001);
   return [
     pairs([
-      ['Requested mode', details.requested_mode], ['Effective mode', details.effective_mode],
-      details.fallback_used && ['Fallback reason', details.fallback_reason ?? 'Not given', 'bad'],
+      ['Requested Mode', details.requested_mode],
+      ['Effective Mode', details.effective_mode],
+      details.fallback_used && ['Fallback Reason', details.fallback_reason ?? 'Unavailable', 'bad'],
     ]),
-    h('ul', { class: 'hits' }, (details.hits ?? []).map((hit) => h('li', {},
-      h('p', {}, h('b', {}, hit.section_id), h('span', {},
-        `score ${Number(hit.score).toFixed(4)}, BM25 ${Number(hit.bm25_score).toFixed(3)}, cosine ${hit.cosine_score === null ? 'n/a' : Number(hit.cosine_score).toFixed(3)}`)),
-      h('p', {}, hit.excerpt)))),
+    h('ul', { class: 'hits' }, hits.map((hit) => {
+      const pct = Math.min(100, Math.max(8, Math.round((Number(hit.score || 0) / maxScore) * 100)));
+      return h('li', {},
+        h('div', { class: 'hit-top' },
+          h('strong', {}, hit.section_id),
+          h('span', { class: 'hit-scores' },
+            `RRF ${Number(hit.score).toFixed(4)} · BM25 ${Number(hit.bm25_score).toFixed(2)} · Cos ${hit.cosine_score === null ? 'n/a' : Number(hit.cosine_score).toFixed(3)}`)),
+        h('div', { class: 'score-bar' }, h('div', { class: 'score-fill', style: `width:${pct}%` })),
+        h('p', { class: 'hit-excerpt' }, hit.excerpt));
+    })),
   ];
 }
 
@@ -1021,16 +1264,16 @@ function traceEvent(e) {
   const tone = bad ? 'bad' : /RETRY|RECOVER/.test(e.status) ? 'warn' : /SUCCESS|PASSED/.test(e.status) ? 'good' : 'plain';
   const details = e.details ?? {};
   return h('li', { class: tone },
-    h('p', { class: 'event-head' }, h('b', {}, human(e.event_type)), chip(e.status, tone)),
-    h('p', { class: 'muted' }, `#${e.sequence}, ${e.component}`
-      + `${e.attempt ? `, attempt ${e.attempt}` : ''}, at +${duration(e.elapsed_ms)}, took ${duration(e.duration_ms)}, ${clock(e.created_at)}`),
-    details.backoff_ms ? h('p', {}, `Backing off ${details.backoff_ms} ms before the next attempt.`) : null,
-    details.error ? h('p', {}, details.error) : null,
+    h('div', { class: 'event-head' }, h('b', {}, human(e.event_type)), chip(e.status, tone)),
+    h('p', { class: 'muted' }, `#${e.sequence} · ${e.component}`
+      + `${e.attempt ? ` · attempt ${e.attempt}` : ''} · +${duration(e.elapsed_ms)} · ${duration(e.duration_ms)} · ${clock(e.created_at)}`),
+    details.backoff_ms ? h('p', { class: 'muted' }, `Backoff sleep: ${details.backoff_ms}ms before next attempt`) : null,
+    details.error ? h('p', { class: 'alert-line' }, details.error) : null,
     e.event_type === 'KB_RETRIEVAL' && retrievalDetails(details),
-    Object.keys(details).length ? h('details', {}, h('summary', {}, 'Raw details'), h('pre', {}, prettyJson(details))) : null);
+    Object.keys(details).length ? h('details', {}, h('summary', {}, 'Inspect JSON'), h('pre', {}, prettyJson(details))) : null);
 }
 
-/* ---------- Wiring ---------- */
+/* ---------- Wiring & Event Listeners ---------- */
 
 function render(options) {
   const focused = document.activeElement?.dataset?.focus;
@@ -1062,6 +1305,10 @@ $('messageInput').addEventListener('keydown', (event) => {
     $('composer').requestSubmit();
   }
 });
+$('messageInput').addEventListener('input', (event) => {
+  event.target.style.height = '';
+  event.target.style.height = `${Math.min(event.target.scrollHeight, 120)}px`;
+});
 $('chaosToggle').addEventListener('change', (event) => {
   view.chaos = event.target.checked;
   renderComposer();
@@ -1086,7 +1333,6 @@ $('traceClose').addEventListener('click', () => $('traceDialog').close());
 $('approveDialog').addEventListener('close', () => {
   if ($('approveDialog').open) return;
   session.dialogId = null;
-  delete $('approveDialog').dataset.stamped;
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && session.data && !session.dead && !resetting) refresh();

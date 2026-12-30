@@ -1,83 +1,138 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>OpsLedger: refund triage copilot</title>
-  <meta name="description" content="Deterministic support and refund triage with human approval and full execution traces.">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='4' fill='%2317263a'/%3E%3Cpath d='M7 10h18M7 16h18M7 22h11' stroke='%23eef3ef' stroke-width='2.5'/%3E%3Cpath d='M22 5v22' stroke='%23d0555f' stroke-width='2'/%3E%3C/svg%3E">
+  <title>OpsLedger — AI Refund & Operations Copilot</title>
+  <meta name="description" content="Deterministic support and refund triage copilot with human approval gates, Chaos Saga recovery, and full execution traces.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d0e12' stroke='%23f7b98a' stroke-opacity='.55'/%3E%3Cpath d='M9 11h14M9 16h14M9 21h9' stroke='%23f7b98a' stroke-width='2.2' stroke-linecap='round'/%3E%3Ccircle cx='22' cy='21' r='2.5' fill='%236ee7b7'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..100,400..800&family=IBM+Plex+Mono:wght@400;500&display=swap">
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap">
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/app.js" type="module"></script>
 </head>
 <body>
-  <header class="masthead">
-    <h1>OpsLedger</h1>
-    <dl class="facts" id="facts" aria-label="Environment"></dl>
-    <div class="controls">
-      <label class="switch" title="Applies to future chat turns only">
+  <div class="ambient-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2L3 7v10l9 5 9-5V7l-9-5z"/>
+          <path d="M12 22V12"/>
+          <path d="M3 7l9 5 9-5"/>
+        </svg>
+      </div>
+      <div class="brand-copy">
+        <h1>OpsLedger</h1>
+        <span class="live-pill"><span class="live-dot"></span>Sandbox</span>
+      </div>
+    </div>
+
+    <dl class="env-pills" id="facts" aria-label="Environment"></dl>
+
+    <div class="topbar-actions">
+      <details class="metrics-pop" id="telemetry">
+        <summary id="metricsSummary" class="metrics-trigger">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+          <span id="metricsLabel">Telemetry</span>
+        </summary>
+        <div class="metrics-card">
+          <div class="metrics-card-head">Per-Chat-Turn Metrics</div>
+          <dl id="metrics"></dl>
+        </div>
+      </details>
+
+      <label class="chaos-pill" title="Applies to future chat turns only — simulates 503 retries on ORD-9001 and 504 partial failure on ORD-9002">
         <input type="checkbox" id="chaosToggle" role="switch">
-        <span class="track" aria-hidden="true"></span>
-        <span>Chaos mode</span>
+        <span class="chaos-dot" aria-hidden="true"></span>
+        <span>Chaos Mode</span>
+        <span class="switch-track" aria-hidden="true"></span>
       </label>
-      <button type="button" class="btn" id="resetBtn">Reset sandbox</button>
+
+      <button type="button" class="btn ghost icon-btn" id="resetBtn">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>
+        <span id="resetLabel">Reset</span>
+      </button>
     </div>
   </header>
-
-  <details class="telemetry" id="telemetry">
-    <summary id="metricsSummary">Per-chat-turn metrics</summary>
-    <dl id="metrics"></dl>
-  </details>
 
   <div id="banner" class="banner" role="alert" hidden></div>
 
   <main class="workspace" id="workspace" data-view="chat">
-    <section class="desk" aria-label="Triage chat">
-      <nav class="presets" id="presets" aria-label="Test tickets"></nav>
+    <section class="surface desk" aria-label="Triage Copilot">
+      <div class="pane-header">
+        <div class="pane-title">
+          <span class="pane-kicker">AI Copilot</span>
+          <span class="pane-sub">Policy-grounded triage · Human-gated execution</span>
+        </div>
+        <nav class="preset-strip" id="presets" aria-label="Quick scenarios"></nav>
+      </div>
+
       <div class="thread" id="thread" aria-live="polite"></div>
-      <div class="pending" id="pendingBar" hidden></div>
-      <form class="composer" id="composer">
-        <label class="sr-only" for="messageInput">Message</label>
-        <textarea id="messageInput" rows="2" maxlength="1500" placeholder="Ask about an order, e.g. Where is ORD-1008?"></textarea>
-        <button type="submit" class="btn primary" id="sendBtn">Send</button>
-        <p class="composer-note" id="composerNote"></p>
+
+      <div class="pending-dock" id="pendingBar" hidden></div>
+
+      <form class="composer-wrap" id="composer">
+        <div class="composer-box">
+          <label class="sr-only" for="messageInput">Message</label>
+          <textarea id="messageInput" rows="1" maxlength="1500" placeholder="Ask about an order, policy conflict, or stage a refund (e.g. ORD-1006, ORD-9002)..."></textarea>
+          <button type="submit" class="btn primary send-btn" id="sendBtn" aria-label="Send message">
+            <span>Send</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
+          </button>
+        </div>
+        <div class="composer-meta">
+          <span class="composer-note" id="composerNote"></span>
+          <span class="kbd-hint">Enter to send · Shift+Enter newline</span>
+        </div>
       </form>
     </section>
 
-    <section class="book" aria-label="Live ledger">
+    <section class="surface book" aria-label="Live Ledger">
       <div class="book-head">
-        <div class="tabs" role="tablist" id="ledgerTabs">
-          <button type="button" role="tab" data-tab="orders" aria-selected="true">Orders <span></span></button>
-          <button type="button" role="tab" data-tab="refunds" aria-selected="false">Refunds <span></span></button>
-          <button type="button" role="tab" data-tab="escalations" aria-selected="false">Escalations <span></span></button>
-          <button type="button" role="tab" data-tab="proposals" aria-selected="false">Proposals <span></span></button>
+        <div class="segmented-tabs" role="tablist" id="ledgerTabs">
+          <button type="button" role="tab" data-tab="orders" aria-selected="true">Orders <span class="tab-count"></span></button>
+          <button type="button" role="tab" data-tab="refunds" aria-selected="false">Refunds <span class="tab-count"></span></button>
+          <button type="button" role="tab" data-tab="escalations" aria-selected="false">Escalations <span class="tab-count"></span></button>
+          <button type="button" role="tab" data-tab="proposals" aria-selected="false">Proposals <span class="tab-count"></span></button>
         </div>
-        <label class="sr-only" for="search">Search the ledger</label>
-        <input type="search" id="search" placeholder="Search order, customer, ID or status" autocomplete="off">
+
+        <div class="ledger-controls">
+          <div class="search-field">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+            <label class="sr-only" for="search">Search the ledger</label>
+            <input type="search" id="search" placeholder="Search ORD-ID, customer, tier, status..." autocomplete="off">
+          </div>
+          <div class="filter-chips" id="orderFilters"></div>
+        </div>
       </div>
+
       <div class="ledger" id="ledger" role="tabpanel"></div>
     </section>
   </main>
 
   <nav class="viewswitch" id="viewSwitch" aria-label="Switch view">
-    <button type="button" data-view="chat" aria-pressed="true">Chat</button>
-    <button type="button" data-view="book" aria-pressed="false">Ledger</button>
+    <button type="button" data-view="chat" aria-pressed="true">Copilot</button>
+    <button type="button" data-view="book" aria-pressed="false">Live Ledger</button>
   </nav>
 
-  <dialog id="approveDialog" class="sheet" aria-labelledby="approveTitle"></dialog>
+  <dialog id="approveDialog" class="modal-sheet" aria-labelledby="approveTitle"></dialog>
 
-  <dialog id="traceDialog" class="drawer" aria-labelledby="traceTitle">
+  <dialog id="traceDialog" class="trace-drawer" aria-labelledby="traceTitle">
     <header class="drawer-head">
-      <h2 id="traceTitle">Execution trace</h2>
-      <button type="button" class="btn" id="traceClose">Close</button>
+      <div>
+        <h2 id="traceTitle">Execution Trace</h2>
+        <p class="drawer-sub">Full audit timeline · Retrieval, tools &amp; saga retries</p>
+      </div>
+      <button type="button" class="btn ghost" id="traceClose">Close</button>
     </header>
-    <div class="tabs" id="traceTabs" role="tablist"></div>
+    <div class="segmented-tabs drawer-tabs" id="traceTabs" role="tablist"></div>
     <div class="drawer-body" id="traceBody"></div>
   </dialog>
 
   <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
-  <noscript>OpsLedger needs JavaScript.</noscript>
+  <noscript>OpsLedger requires JavaScript.</noscript>
 </body>
 </html>
