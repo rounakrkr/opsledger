@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: opsledger
+    runtime: python
+    plan: free
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.10.11
+      - key: APP_TODAY
+        value: "2026-12-31"
+      - key: RETRIEVAL_MODE
+        value: hybrid
+      - key: LLM_BASE_URL
+        value: https://api.aicredits.in/v1
+      - key: LLM_MODEL
+        value: qwen/qwen3-235b-a22b-2507
+      - key: EMBEDDING_BASE_URL
+        value: https://api.aicredits.in/v1
+      - key: EMBEDDING_MODEL
+        value: qwen/qwen3-embedding-8b
+      - key: LLM_API_KEY
+        sync: false
+      - key: EMBEDDING_API_KEY
+        sync: false
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1
+    healthCheckPath: /health
