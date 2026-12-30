@@ -212,7 +212,7 @@ strong{font-weight:600;letter-spacing:-.02em}
 /* 4-Step Saga Execution Pipeline */
 .saga{display:flex;flex-direction:column;gap:10px;padding:12px 13px;border-radius:12px;background:#0d0e14;border:1px solid var(--line)}
 .saga-track{display:flex;align-items:flex-start;justify-content:space-between;gap:4px}
-.saga-node{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;flex:1;text-align:center}
+.saga-node{display:flex;flex-direction:column;align-items:center;gap:4px;min-width:0;flex:1;text-align:center;background:none;border:0;padding:0}
 .saga-dot{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 11px var(--mono);border:1.5px solid #ffffff24;background:#191a22;color:var(--dim);flex:none}
 .saga-name{font-size:11.5px;font-weight:600;color:#e0e0ea;white-space:nowrap}
 .saga-sub{font:10.5px/1.25 var(--mono);color:var(--dim);max-width:92px;overflow-wrap:anywhere}
