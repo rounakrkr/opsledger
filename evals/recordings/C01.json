@@ -1,0 +1,64 @@
+[
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_2bc4",
+        "type": "function",
+        "function": {
+          "name": "order_lookup",
+          "arguments": "{\"order_id\": \"ORD-9001\"}"
+        }
+      },
+      {
+        "id": "call_55c9",
+        "type": "function",
+        "function": {
+          "name": "eligibility_engine",
+          "arguments": "{\"order_id\": \"ORD-9001\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2026,
+    "output_tokens": 62,
+    "reasoning_tokens": 0,
+    "latency_ms": 3160,
+    "cost_usd": 0.000333,
+    "cost_inr": 0.0312,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_3916",
+        "type": "function",
+        "function": {
+          "name": "refund_executor",
+          "arguments": "{\"order_id\": \"ORD-9001\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2852,
+    "output_tokens": 35,
+    "reasoning_tokens": 0,
+    "latency_ms": 1634,
+    "cost_usd": 0.000427,
+    "cost_inr": 0.04,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "The change-of-mind refund for order **ORD-9001** has been successfully staged for human approval.\n\n- **Order**: ORD-9001 (Merino Zip Cardigan, delivered on 2026-12-21)\n- **Account**: STANDARD tier, region IN\n- **Refund Eligibility**: ✅ Eligible (Day 10 of 30-day return window) [POL-01 §2.1]\n- **Restocking Fee**: ₹0.00 (0% applied, as the return is within 14 days and under `ADD-2026-12 §1.1`) [POL-02 §1.1]\n- **Shipping Refund**: Not applicable (non-refundable for change-of-mind) [POL-01 §2.1]\n- **Net Refund Amount**: **₹10,000.00**\n\nA refund proposal (**PROP-5DD61FA4**) has been created and is now awaiting human confirmation. No funds have been disbursed yet — a human agent must approve the request via the UI.\n\nLet me know if you need further assistance.",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 3222,
+    "output_tokens": 251,
+    "reasoning_tokens": 0,
+    "latency_ms": 8984,
+    "cost_usd": 0.000652,
+    "cost_inr": 0.061,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  }
+]

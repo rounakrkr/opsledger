@@ -1,0 +1,126 @@
+[
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_1498",
+        "type": "function",
+        "function": {
+          "name": "order_lookup",
+          "arguments": "{\"order_id\": \"ORD-1004\"}"
+        }
+      },
+      {
+        "id": "call_806e",
+        "type": "function",
+        "function": {
+          "name": "eligibility_engine",
+          "arguments": "{\"order_id\": \"ORD-1004\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2026,
+    "output_tokens": 62,
+    "reasoning_tokens": 0,
+    "latency_ms": 2377,
+    "cost_usd": 0.000333,
+    "cost_inr": 0.0312,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_73f3",
+        "type": "function",
+        "function": {
+          "name": "refund_executor",
+          "arguments": "{\"order_id\": \"ORD-1004\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2869,
+    "output_tokens": 35,
+    "reasoning_tokens": 0,
+    "latency_ms": 1489,
+    "cost_usd": 0.00043,
+    "cost_inr": 0.0402,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "A change-of-mind refund has been staged for order ORD-1004.\n\nHere are the details:\n- **Order**: ORD-1004 (Ceramic Espresso Set)\n- **Customer**: Priya Nair (Standard tier)\n- **Region**: IN\n- **Delivery Date**: 2026-12-11\n- **Current Date**: 2026-12-31\n- **Days Since Delivery**: 20 days (within 30-day return window) [POL-01 §2.1]\n\n**Refund Breakdown**:\n- Merchandise: ₹10,000.00\n- Restocking Fee (15%): ₹1,500.00 [POL-02 §1.1] (applies on days 15–30)\n- Shipping Refund: ₹0.00 (non-refundable for change-of-mind) [POL-01 §2.1]\n- **Net Refund**: ₹8,500.00\n\nThe refund is **eligible** and has been submitted for human approval under proposal ID **PROP-CE528045**. No funds have been transferred yet — a human agent must confirm the action in the UI.\n\nNote: The customer note mentioning \"Pre-addendum day 20 return (15% fee applies → Rs. 8,500)\" aligns with our backend calculation. However, policy addenda do not apply here as the order date (2026-11-25) predates the addendum effective date (2026-12-01).",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 3244,
+    "output_tokens": 359,
+    "reasoning_tokens": 0,
+    "latency_ms": 10895,
+    "cost_usd": 0.000741,
+    "cost_inr": 0.0694,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_2439",
+        "type": "function",
+        "function": {
+          "name": "order_lookup",
+          "arguments": "{\"order_id\": \"ORD-1005\"}"
+        }
+      },
+      {
+        "id": "call_1d39",
+        "type": "function",
+        "function": {
+          "name": "eligibility_engine",
+          "arguments": "{\"order_id\": \"ORD-1005\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2584,
+    "output_tokens": 62,
+    "reasoning_tokens": 0,
+    "latency_ms": 2649,
+    "cost_usd": 0.000411,
+    "cost_inr": 0.0385,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_32ed",
+        "type": "function",
+        "function": {
+          "name": "refund_executor",
+          "arguments": "{\"order_id\": \"ORD-1005\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 3445,
+    "output_tokens": 35,
+    "reasoning_tokens": 0,
+    "latency_ms": 1237,
+    "cost_usd": 0.00051,
+    "cost_inr": 0.0478,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "A change-of-mind refund has been staged for order **ORD-1005**.\n\nHere are the details:\n- **Order**: ORD-1005 (Cast Iron Dutch Oven)\n- **Customer**: Rohan Verma (PRO tier)\n- **Region**: IN\n- **Delivery Date**: 2026-12-11\n- **Current Date**: 2026-12-31\n- **Days Since Delivery**: 20 days (within 30-day return window) [POL-01 §2.1]\n\n**Refund Breakdown**:\n- Merchandise: ₹10,000.00\n- Restocking Fee (10%): ₹1,000.00 [ADD-2026-12 §1.1] (applies on days 15–30 for orders on or after 2026-12-01)\n- Shipping Refund: ₹0.00 (non-refundable for change-of-mind) [POL-01 §2.1]\n- **Net Refund**: ₹9,000.00\n\nThe refund is **eligible** and has been submitted for human approval under proposal ID **PROP-D208750F**. No funds have been transferred yet — a human agent must confirm the action in the UI.\n\nNote: The customer note mentioning \"Post-addendum day 20 Pro return (10% fee applies -> Rs. 9,000)\" aligns with our backend calculation. The addendum `ADD-2026-12 §1.1` applies because the order date (2026-12-03) is on or after 2026-12-01, reducing the restocking fee from 15% to 10% [POL-02 §1.1].\n\n**Decision: ELIGIBLE** — Order `ORD-1005` (`CHANGE_OF_MIND`)\n- Calculation: ₹10,000.00 merchandise − ₹1,000.00 restocking fee (10%) + ₹0.00 shipping refund = **₹9,000.00 net refundable**. [POL-01 §2.1] [ADD-2026-12 §1.1] [POL-02 §1.2]\n- **Human Approval Required (`PROP-D208750F`):** No funds have been moved yet. Planned actions: `ISSUE_REFUND → ESCALATE_IF_FAILED` (Idempotency key: `refund:ORD-1005`).",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 3834,
+    "output_tokens": 584,
+    "reasoning_tokens": 0,
+    "latency_ms": 18402,
+    "cost_usd": 0.001004,
+    "cost_inr": 0.094,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  }
+]

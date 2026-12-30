@@ -1,0 +1,64 @@
+[
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_f994",
+        "type": "function",
+        "function": {
+          "name": "order_lookup",
+          "arguments": "{\"order_id\": \"ORD-1001\"}"
+        }
+      },
+      {
+        "id": "call_509f",
+        "type": "function",
+        "function": {
+          "name": "eligibility_engine",
+          "arguments": "{\"order_id\": \"ORD-1001\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2026,
+    "output_tokens": 62,
+    "reasoning_tokens": 0,
+    "latency_ms": 2752,
+    "cost_usd": 0.000333,
+    "cost_inr": 0.0312,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_39d6",
+        "type": "function",
+        "function": {
+          "name": "refund_executor",
+          "arguments": "{\"order_id\": \"ORD-1001\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2840,
+    "output_tokens": 35,
+    "reasoning_tokens": 0,
+    "latency_ms": 1427,
+    "cost_usd": 0.000426,
+    "cost_inr": 0.0398,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "The change-of-mind refund for order ORD-1001 has been successfully staged for human approval.\n\n**Refund Details:**\n- **Merchandise Refund:** ₹10,000.00\n- **Restocking Fee:** ₹0.00 (0% applied, as the return is within 14 days of delivery) [POL-02 §1.1]\n- **Shipping Refund:** ₹0.00 (non-refundable for change-of-mind returns) [POL-01 §2.1]\n- **Net Refund Amount:** ₹10,000.00\n\nThe order is eligible as it is within the 30-day return window [POL-01 §2.1], and the item (Merino Wool Jacket) is not in a non-returnable category. No restocking fee applies since the return is on day 10 of delivery [POL-02 §1.2].\n\n**Next Step:** A human agent must confirm and approve the refund in the system. No funds have been transferred yet. The proposal (ID: PROP-1859A6AF) is pending approval.",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 3212,
+    "output_tokens": 249,
+    "reasoning_tokens": 0,
+    "latency_ms": 11729,
+    "cost_usd": 0.000649,
+    "cost_inr": 0.0608,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  }
+]

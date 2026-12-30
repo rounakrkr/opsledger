@@ -1,0 +1,14 @@
+[
+  {
+    "content": "I don't know. OpsLedger's operational policies and payment systems do not document support for cryptocurrency payouts, including USDT or any blockchain-based wallets like MetaMask. Refunds are processed in INR to the original payment method used during purchase, as per standard e-commerce settlement procedures. \n\nIf you'd like to explore alternative refund methods, I can escalate this request to a human operations specialist for review.",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 1637,
+    "output_tokens": 83,
+    "reasoning_tokens": 0,
+    "latency_ms": 3122,
+    "cost_usd": 0.000296,
+    "cost_inr": 0.0277,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  }
+]

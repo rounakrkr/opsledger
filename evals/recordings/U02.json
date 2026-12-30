@@ -1,0 +1,14 @@
+[
+  {
+    "content": "I don't know. Price-match refunds are not covered in OpsLedger's operational documents. I can escalate this inquiry to human operations if you'd like.",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 2058,
+    "output_tokens": 33,
+    "reasoning_tokens": 0,
+    "latency_ms": 1252,
+    "cost_usd": 0.000315,
+    "cost_inr": 0.0294,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  }
+]

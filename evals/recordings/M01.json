@@ -1,0 +1,76 @@
+[
+  {
+    "content": "I can help you with that. To get started, could you please provide your order ID (e.g., ORD-XXXX)? Once I have it, I'll check the eligibility for a refund due to a defective item.",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 1792,
+    "output_tokens": 46,
+    "reasoning_tokens": 0,
+    "latency_ms": 1679,
+    "cost_usd": 0.000288,
+    "cost_inr": 0.0269,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_15a6",
+        "type": "function",
+        "function": {
+          "name": "order_lookup",
+          "arguments": "{\"order_id\": \"ORD-1007\"}"
+        }
+      },
+      {
+        "id": "call_c89f",
+        "type": "function",
+        "function": {
+          "name": "eligibility_engine",
+          "arguments": "{\"order_id\": \"ORD-1007\", \"reason\": \"DEFECTIVE\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2091,
+    "output_tokens": 61,
+    "reasoning_tokens": 0,
+    "latency_ms": 2205,
+    "cost_usd": 0.000342,
+    "cost_inr": 0.032,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_aa49",
+        "type": "function",
+        "function": {
+          "name": "refund_executor",
+          "arguments": "{\"order_id\": \"ORD-1007\", \"reason\": \"DEFECTIVE\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2991,
+    "output_tokens": 34,
+    "reasoning_tokens": 0,
+    "latency_ms": 2236,
+    "cost_usd": 0.000446,
+    "cost_inr": 0.0418,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "Your refund request for order **ORD-1007** has been successfully staged for approval.\n\nHere are the details:\n- **Reason**: Defective item (verified)\n- **Merchandise refund**: ₹10,000.00\n- **Shipping refund**: ₹200.00\n- **Restocking fee**: ₹0.00 (waived due to verified defect)\n- **Total refund**: **₹10,200.00**\n\n✅ **Eligibility Confirmed**: The order is within the 30-day refund window, and the defect has been verified. As per policy **[POL-07 §1.2]**, the restocking fee is waived, original shipping charges are refunded, and opened electronics are permitted.\n\n⚠️ **Note**: The refund is currently **pending human approval**. Once a support manager confirms the request in the system, the refund will be processed.\n\nYou will receive a confirmation email once the refund is approved and initiated.",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 3416,
+    "output_tokens": 210,
+    "reasoning_tokens": 0,
+    "latency_ms": 9448,
+    "cost_usd": 0.000646,
+    "cost_inr": 0.0605,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  }
+]

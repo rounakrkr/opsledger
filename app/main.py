@@ -261,15 +261,21 @@ def create_app(
         client_ip = request.client.host if request.client else "unknown"
         limiter.check_and_record(client_ip)
         _, db_path = _resolve_session_db(request, response, allow_create=True)
-        return await run_agent_turn(
-            db_path,
-            user_message=payload.message,
-            chaos_mode=payload.chaos_mode,
-            settings=cfg,
-            retriever=retriever,
-            llm_client=active_llm,
-            client_message_id=payload.client_message_id,
-        )
+        try:
+            return await run_agent_turn(
+                db_path,
+                user_message=payload.message,
+                chaos_mode=payload.chaos_mode,
+                settings=cfg,
+                retriever=retriever,
+                llm_client=active_llm,
+                client_message_id=payload.client_message_id,
+            )
+        except ProposalConflictError as exc:
+            raise HTTPException(
+                status_code=exc.http_status,
+                detail={"code": exc.code, "message": exc.message},
+            )
 
     @app.post("/api/proposals/{proposal_id}/approve")
     def approve(proposal_id: str, request: Request, response: Response):

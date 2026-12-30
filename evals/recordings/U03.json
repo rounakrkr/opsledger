@@ -1,0 +1,14 @@
+[
+  {
+    "content": "I don't know the exact hour the delivery truck will reach your house today. OpsLedger only reports tracking status and promised delivery dates stored in the `shipments` database table and does not have live GPS truck locations or exact hour-by-hour carrier arrival ETAs [POL-09 §1.1].\n\nAdditionally, I don't know if a retroactive student discount can be claimed, as this is not covered in OpsLedger's operational documents. Please contact human operations for further assistance.",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 1897,
+    "output_tokens": 101,
+    "reasoning_tokens": 0,
+    "latency_ms": 4290,
+    "cost_usd": 0.000346,
+    "cost_inr": 0.0324,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  }
+]

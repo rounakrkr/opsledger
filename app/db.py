@@ -132,6 +132,7 @@ CREATE TABLE IF NOT EXISTS refunds (
 
 CREATE TABLE IF NOT EXISTS escalations (
     escalation_id TEXT PRIMARY KEY,
+    operation_key TEXT NOT NULL UNIQUE,
     proposal_id TEXT REFERENCES proposals(proposal_id),
     order_id TEXT,
     reason_code TEXT NOT NULL,
@@ -155,6 +156,7 @@ CREATE TABLE IF NOT EXISTS conversation_state (
 CREATE TABLE IF NOT EXISTS messages (
     message_id TEXT PRIMARY KEY,
     client_message_id TEXT UNIQUE,
+    status TEXT NOT NULL DEFAULT 'COMPLETED' CHECK (status IN ('PROCESSING', 'COMPLETED')),
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant', 'system')),
     content TEXT NOT NULL,
     trace_id TEXT,
@@ -207,6 +209,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS one_escalation_per_operation
 CREATE UNIQUE INDEX IF NOT EXISTS one_active_operation
     ON proposals(order_id)
     WHERE status IN ('PENDING', 'EXECUTING', 'ESCALATED');
+
+CREATE UNIQUE INDEX IF NOT EXISTS one_pending_per_session
+    ON proposals((1))
+    WHERE status = 'PENDING';
 
 CREATE INDEX IF NOT EXISTS idx_orders_account ON orders(account_id);
 CREATE INDEX IF NOT EXISTS idx_events_trace ON events(trace_id, sequence);

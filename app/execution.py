@@ -257,20 +257,38 @@ def create_manual_escalation(
     reason_code: str,
     order_id: Optional[str] = None,
     trace_id: str,
+    operation_key: Optional[str] = None,
 ) -> dict[str, Any]:
-    """Create a durable manual escalation ticket for unanswerable policy gaps or risk stops."""
+    """Create a durable, idempotent manual escalation ticket (non-null UNIQUE operation_key)."""
+    norm_key = operation_key or (
+        f"manual:{order_id or 'general'}:{reason_code}:{hashlib.sha256(topic.strip().lower().encode('utf-8')).hexdigest()[:16]}"
+    )
     esc_id = f"ESC-{secrets.token_hex(4).upper()}"
     now = utc_now_iso()
-    snapshot = {"topic": topic, "order_id": order_id, "reason_code": reason_code}
+    snapshot = {"topic": topic, "order_id": order_id, "reason_code": reason_code, "operation_key": norm_key}
     with transaction(db_path, immediate=True) as conn:
+        existing = conn.execute(
+            "SELECT * FROM escalations WHERE operation_key = ?", (norm_key,)
+        ).fetchone()
+        if existing is not None:
+            st = conn.execute("SELECT state_version FROM conversation_state WHERE id = 1").fetchone()
+            return {
+                "escalation_id": existing["escalation_id"],
+                "order_id": existing["order_id"],
+                "reason_code": existing["reason_code"],
+                "summary": existing["summary"],
+                "state_version": int(st["state_version"]) if st else 1,
+                "created_at": existing["created_at"],
+                "replayed": True,
+            }
         conn.execute(
             """
             INSERT INTO escalations (
-                escalation_id, proposal_id, order_id, reason_code,
+                escalation_id, operation_key, proposal_id, order_id, reason_code,
                 summary, state_snapshot_json, created_at
-            ) VALUES (?, NULL, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?)
             """,
-            (esc_id, order_id, reason_code, topic, json.dumps(snapshot), now),
+            (esc_id, norm_key, order_id, reason_code, topic, json.dumps(snapshot), now),
         )
         state_version = bump_state_version(conn)
         append_event(
@@ -280,7 +298,7 @@ def create_manual_escalation(
             event_type="ESCALATION_CREATED",
             component="execution",
             status="ESCALATED",
-            details={"escalation_id": esc_id, "order_id": order_id, "reason_code": reason_code},
+            details={"escalation_id": esc_id, "order_id": order_id, "reason_code": reason_code, "operation_key": norm_key},
         )
     return {
         "escalation_id": esc_id,
@@ -289,6 +307,7 @@ def create_manual_escalation(
         "summary": topic,
         "state_version": state_version,
         "created_at": now,
+        "replayed": False,
     }
 
 
@@ -438,6 +457,7 @@ def approve_proposal(
     sleep_fn: Callable[[float], None] = time.sleep,
     simulate_interrupt_after_cancel: bool = False,
     simulate_interrupt_after_gateway: bool = False,
+    before_gateway_hook: Optional[Callable[[str], None]] = None,
 ) -> tuple[ApprovalResponse, int]:
     """Execute an explicitly approved proposal using 4 short transactions.
 
@@ -656,6 +676,12 @@ def approve_proposal(
     if "CANCEL_SHIPMENT" in planned_actions and not shipment_cancelled:
         step_t0 = time.perf_counter()
         with transaction(db_path, immediate=True) as conn:
+            # Verify execution_token ownership BEFORE mutating shipment!
+            owner = conn.execute(
+                "SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)
+            ).fetchone()
+            if owner["execution_token"] != execution_token or owner["status"] != "EXECUTING":
+                return _build_existing_response(db_path, owner, trace_id=trace_id, replayed=True), 200
             now_iso = utc_now_iso()
             conn.execute(
                 "UPDATE shipments SET shipment_status = 'CANCELLED', cancelled_at = ? WHERE order_id = ?",
@@ -687,23 +713,37 @@ def approve_proposal(
 
     # ==================================================================
     # TRANSACTION 3: Payment Gateway Execution + Bounded Retries + Reconcile
-    # (No SQLite write lock held across backoff sleeps!)
+    # (No SQLite write lock held across backoff sleeps; fenced by execution_token!)
     # ==================================================================
+    if before_gateway_hook is not None:
+        before_gateway_hook(execution_token)
+
     committed_txn: Optional[dict[str, Any]] = None
     last_error: Optional[GatewayError] = None
     attempts_done = prior_attempts
 
     while attempts_done < settings.max_gateway_attempts:
+        # Fencing check BEFORE any reconciliation or gateway attempt!
+        with transaction(db_path, immediate=True) as conn:
+            owner = conn.execute(
+                "SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)
+            ).fetchone()
+            if owner["execution_token"] != execution_token or owner["status"] != "EXECUTING":
+                return _build_existing_response(db_path, owner, trace_id=trace_id, replayed=True), 200
+
         # Always reconcile against gateway ledger first before any retry or recovery
         reconciled = _reconcile_gateway(db_path, idempotency_key, request_fingerprint)
         if reconciled is not None:
             committed_txn = reconciled
             with transaction(db_path, immediate=True) as conn:
-                conn.execute(
+                upd = conn.execute(
                     "UPDATE proposals SET execution_phase = 'RECONCILING', updated_at = ? "
-                    "WHERE proposal_id = ? AND execution_token = ?",
+                    "WHERE proposal_id = ? AND execution_token = ? AND status = 'EXECUTING'",
                     (utc_now_iso(), proposal_id, execution_token),
                 )
+                if upd.rowcount != 1:
+                    latest = conn.execute("SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)).fetchone()
+                    return _build_existing_response(db_path, latest, trace_id=trace_id, replayed=True), 200
                 append_event(
                     conn,
                     trace_id=trace_id,
@@ -723,11 +763,14 @@ def approve_proposal(
 
         attempts_done += 1
         with transaction(db_path, immediate=True) as conn:
-            conn.execute(
+            upd = conn.execute(
                 "UPDATE proposals SET execution_phase = 'REFUND_IN_PROGRESS', attempts = ?, updated_at = ? "
-                "WHERE proposal_id = ? AND execution_token = ?",
+                "WHERE proposal_id = ? AND execution_token = ? AND status = 'EXECUTING'",
                 (attempts_done, utc_now_iso(), proposal_id, execution_token),
             )
+            if upd.rowcount != 1:
+                latest = conn.execute("SELECT * FROM proposals WHERE proposal_id = ?", (proposal_id,)).fetchone()
+                return _build_existing_response(db_path, latest, trace_id=trace_id, replayed=True), 200
 
         step_t0 = time.perf_counter()
         try:
@@ -939,11 +982,11 @@ def approve_proposal(
         conn.execute(
             """
             INSERT INTO escalations (
-                escalation_id, proposal_id, order_id, reason_code,
+                escalation_id, operation_key, proposal_id, order_id, reason_code,
                 summary, state_snapshot_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (escalation_id, proposal_id, order_id, outcome_code, summary, json.dumps(snapshot), now_iso),
+            (escalation_id, f"refund:{proposal_id}", proposal_id, order_id, outcome_code, summary, json.dumps(snapshot), now_iso),
         )
         conn.execute(
             """

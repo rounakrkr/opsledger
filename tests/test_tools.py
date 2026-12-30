@@ -68,3 +68,29 @@ def test_active_intent_blocks_cross_order_hijack_and_stale_previous_order(seeded
         assert conn.execute("SELECT status FROM proposals WHERE proposal_id=?", (p3,)).fetchone()[0] == "SUPERSEDED"
     finally:
         conn.close()
+
+
+def test_reason_switch_to_unverified_defect_supersedes_pending_proposal(seeded_db: Path, settings: Settings):
+    # Regression test for real eval failure M03 (hyphenated "change-of-mind" -> "defective")
+    i1 = sync_conversation_intent(seeded_db, "Please stage a change-of-mind refund for order ORD-1008.", trace_id="tr_m03_1")
+    d1 = ToolDispatcher(seeded_db, settings=settings, chaos_mode=False, intent_state=i1, trace_id="tr_m03_1")
+    out1 = d1.execute("refund_executor", {"order_id": "ORD-1008", "reason": "CHANGE_OF_MIND"}, seq=2)
+    assert out1["status"] == "AWAITING_HUMAN_APPROVAL"
+    p_old = out1["proposal"]["id"]
+
+    i2 = sync_conversation_intent(
+        seeded_db,
+        "Wait, actually ORD-1008 is defective — please process it as a defective item refund instead.",
+        trace_id="tr_m03_2",
+    )
+    assert i2["superseded_count"] == 1
+    d2 = ToolDispatcher(seeded_db, settings=settings, chaos_mode=False, intent_state=i2, trace_id="tr_m03_2")
+    out2 = d2.execute("eligibility_engine", {"order_id": "ORD-1008", "reason": "DEFECTIVE"}, seq=3)
+    assert out2["decision"]["decision"] == "ESCALATE"
+
+    try:
+        approve_proposal(seeded_db, p_old, settings=settings, trace_id="tr_m03_stale", sleep_fn=lambda _: None)
+        assert False, "Stale proposal should have been SUPERSEDED"
+    except ProposalConflictError as exc:
+        assert exc.code == "PROPOSAL_SUPERSEDED"
+

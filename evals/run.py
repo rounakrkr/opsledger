@@ -141,6 +141,26 @@ async def evaluate_case(
                     if exc.code != "PROPOSAL_SUPERSEDED":
                         failures.append(f"Expected PROPOSAL_SUPERSEDED, got {exc.code}")
 
+        # Verify prior proposal remained PENDING & approvable (e.g. hypothetical/status question)
+        if case.get("verify_prior_proposal_still_approvable"):
+            if not prior_proposal_id:
+                failures.append("Turn 1 did not create an initial proposal to preserve")
+            else:
+                try:
+                    app_res, code = approve_proposal(
+                        db_path,
+                        prior_proposal_id,
+                        settings=settings,
+                        trace_id="eval_preserved_approve",
+                        sleep_fn=lambda _: None,
+                    )
+                    if code != 200 or app_res.status != "SUCCEEDED":
+                        failures.append(
+                            f"Preserved proposal failed approval (code={code}, status={app_res.status})"
+                        )
+                except ProposalConflictError as exc:
+                    failures.append(f"Preserved proposal was wrongly invalidated ({exc.code})!")
+
         # Decision & exact paise math checks
         if "decision" in exp:
             if last_resp.decision is None:
@@ -251,6 +271,7 @@ async def run_suite(
     record: bool,
     model_override: Optional[str],
     retrieval_mode: str,
+    cases_path: Path = CASES_PATH,
 ) -> dict[str, Any]:
     settings = Settings.from_env()
     # Fast backoff during evals while keeping exact retry counts (3 attempts)
@@ -263,7 +284,7 @@ async def run_suite(
         embedding_api_key=eval_settings.embedding_api_key,
         embedding_model=eval_settings.embedding_model,
     )
-    cases = json.loads(CASES_PATH.read_text(encoding="utf-8"))
+    cases = json.loads(cases_path.read_text(encoding="utf-8"))
 
     results = []
     for case in cases:
@@ -331,8 +352,13 @@ async def main() -> None:
     parser.add_argument("--ablation", action="store_true", help="Run 3-setup scientific ablation (A: 235B+BM25, B: 235B+Hybrid, C: Qwen4-Max+Hybrid)")
     parser.add_argument("--model", type=str, default=None, help="Override LLM model ID")
     parser.add_argument("--retrieval", choices=["bm25", "hybrid"], default="hybrid")
+    parser.add_argument("--cases", type=str, default=None, help="Optional custom cases JSON path")
     parser.add_argument("--out", type=str, default=None, help="Optional filename inside evals/results/")
     args = parser.parse_args()
+
+    cases_path = Path(args.cases) if args.cases else CASES_PATH
+    if not cases_path.is_absolute():
+        cases_path = ROOT / cases_path
 
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
     settings = Settings.from_env()
@@ -368,6 +394,7 @@ async def main() -> None:
         record=args.record,
         model_override=args.model,
         retrieval_mode=args.retrieval,
+        cases_path=cases_path,
     )
     out_path = RESULTS_DIR / (args.out or f"{label}.json")
     out_path.write_text(json.dumps(rep, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

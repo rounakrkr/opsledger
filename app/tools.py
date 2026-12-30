@@ -30,14 +30,28 @@ from app.schemas import (
     RefundExecutorArgs,
 )
 
+HYPOTHETICAL_RE = re.compile(
+    r"\b(what\s+if|hypothetically|suppose|if\s+it\s+(?:were|had\s+been)|would\s+it\s+be|just\s+wondering)\b",
+    re.I,
+)
+WITHDRAW_RE = re.compile(
+    r"\b(forget\s+(?:the|my|this)\s+refund|cancel\s+(?:the|my)\s+refund\s+request|never\s*mind|"
+    r"don'?t\s+(?:process|refund|proceed)|withdraw\s+(?:the|my)\s+(?:refund|request))\b",
+    re.I,
+)
+READONLY_STATUS_RE = re.compile(
+    r"\b(where\s+is|shipping\s+status|tracking\s+status|why\s+am\s+i\s+being\s+charged|why\s+is\s+there\s+a\s+fee)\b",
+    re.I,
+)
+
 ORDER_ID_RE = re.compile(r"\bORD-\d{4}\b", re.IGNORECASE)
 
 REASON_HINTS: list[tuple[re.Pattern[str], ReasonCode]] = [
-    (re.compile(r"\b(transit\s*damage|damaged\s+in\s+transit|crushed|box\s+damaged)\b", re.I), "TRANSIT_DAMAGE"),
+    (re.compile(r"\b(transit[\s-]+damage|damaged\s+in\s+transit|crushed|box\s+damaged)\b", re.I), "TRANSIT_DAMAGE"),
     (re.compile(r"\b(defective|broken|dead|malfunction|faulty|not\s+working)\b", re.I), "DEFECTIVE"),
     (re.compile(r"\b(cancel|cancellation|stop\s+shipment)\b", re.I), "CANCELLATION"),
     (re.compile(r"\b(lost|missing\s+package|delayed|late|never\s+arrived|sla)\b", re.I), "LATE_OR_LOST"),
-    (re.compile(r"\b(changed?\s+my\s+mind|don'?t\s+want|size|return)\b", re.I), "CHANGE_OF_MIND"),
+    (re.compile(r"\b(changed?[\s-]+(?:my[\s-]+|of[\s-]+)mind|don'?t\s+want|size|return)\b", re.I), "CHANGE_OF_MIND"),
 ]
 
 
@@ -108,7 +122,10 @@ def sync_conversation_intent(
     immediately invalidate any prior PENDING proposal BEFORE lookup or LLM execution.
     """
     turn_order_ids = extract_user_order_ids(user_message)
-    inferred_reason = infer_reason_from_text(user_message)
+    is_hypothetical = bool(HYPOTHETICAL_RE.search(user_message))
+    is_withdrawal = bool(WITHDRAW_RE.search(user_message))
+    is_readonly_status = bool(READONLY_STATUS_RE.search(user_message))
+    inferred_reason = None if (is_hypothetical or is_readonly_status) else infer_reason_from_text(user_message)
 
     with transaction(db_path, immediate=True) as conn:
         row = conn.execute("SELECT * FROM conversation_state WHERE id = 1").fetchone()
@@ -122,7 +139,6 @@ def sync_conversation_intent(
         if len(turn_order_ids) == 1:
             new_order = turn_order_ids[0]
         elif len(turn_order_ids) > 1:
-            # Handle explicit switch phrasing like "instead of ORD-1004, do ORD-1005" -> last mentioned target
             if re.search(r"\b(instead|switch|change|forget|actually|rather)\b", user_message, re.I):
                 new_order = turn_order_ids[-1]
             else:
@@ -132,19 +148,29 @@ def sync_conversation_intent(
             if oid not in mentioned:
                 mentioned.append(oid)
 
-        order_changed = bool(turn_order_ids) and (new_order != prev_order)
+        pending_row = conn.execute(
+            "SELECT order_id, reason FROM proposals WHERE status = 'PENDING' ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        effective_prev_reason = prev_reason or (pending_row["reason"] if pending_row else None)
+
+        order_changed = bool(turn_order_ids) and (new_order != prev_order) and not is_hypothetical
         reason_changed = (
-            inferred_reason is not None
-            and prev_reason is not None
-            and inferred_reason != prev_reason
+            not is_hypothetical
+            and not is_readonly_status
+            and inferred_reason is not None
+            and effective_prev_reason is not None
+            and inferred_reason != effective_prev_reason
             and not order_changed
         )
 
-        # If switching to a new order without mentioning reason, reset reason unless specified in turn
-        new_reason = inferred_reason if inferred_reason is not None else (None if order_changed else prev_reason)
+        new_reason = (
+            None
+            if is_withdrawal
+            else (inferred_reason if inferred_reason is not None else (None if order_changed else prev_reason))
+        )
 
         superseded_count = 0
-        if order_changed or reason_changed:
+        if order_changed or reason_changed or is_withdrawal:
             intent_version += 1
             superseded_count = supersede_pending_proposals(conn, trace_id=trace_id, seq=1)
 
@@ -168,6 +194,9 @@ def sync_conversation_intent(
             "turn_order_ids": turn_order_ids,
             "order_changed": order_changed,
             "reason_changed": reason_changed,
+            "is_hypothetical": is_hypothetical,
+            "is_withdrawal": is_withdrawal,
+            "is_readonly_status": is_readonly_status,
             "superseded_count": superseded_count,
         }
 
@@ -324,6 +353,7 @@ class ToolDispatcher:
         if decision is None:
             return {"found": False, "order_id": args.order_id, "message": f"Order {args.order_id} not found."}
 
+        # Pure read-only evaluation: eligibility_engine NEVER mutates proposal state!
         self.latest_decision = decision
         return {
             "found": True,
@@ -371,6 +401,10 @@ class ToolDispatcher:
             return {"status": "NOT_FOUND", "message": f"Order {args.order_id} not found."}
 
         self.latest_decision = decision
+        if decision.decision in ("DENIED", "ESCALATE"):
+            with transaction(self.db_path, immediate=True) as conn:
+                supersede_pending_proposals(conn, trace_id=self.trace_id, seq=seq)
+
         if decision.decision == "DENIED":
             return {
                 "status": "DENIED",

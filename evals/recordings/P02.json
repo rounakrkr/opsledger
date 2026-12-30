@@ -1,0 +1,43 @@
+[
+  {
+    "content": "",
+    "tool_calls": [
+      {
+        "id": "call_8c97",
+        "type": "function",
+        "function": {
+          "name": "order_lookup",
+          "arguments": "{\"order_id\": \"ORD-1014\"}"
+        }
+      },
+      {
+        "id": "call_4aec",
+        "type": "function",
+        "function": {
+          "name": "eligibility_engine",
+          "arguments": "{\"order_id\": \"ORD-1014\", \"reason\": \"CHANGE_OF_MIND\"}"
+        }
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 2092,
+    "output_tokens": 62,
+    "reasoning_tokens": 0,
+    "latency_ms": 2735,
+    "cost_usd": 0.000342,
+    "cost_inr": 0.0321,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "Yes, your opened electronics order **ORD-1014** is eligible for a change-of-mind return.\n\n### Eligibility Summary:\n- **Order Status**: Delivered on **2026-12-21**\n- **Today's Date**: 2026-12-31 → **10 days since delivery** (within all applicable windows)\n- **Item**: Smart Fitness Watch (`electronics`, `opened = true`)\n- **Account Tier**: STANDARD\n- **Region**: EU\n\n### Policy Analysis:\nAlthough opened electronics from `IN` or `US` regions are generally non-refundable for change-of-mind under `[POL-01 §3.2]`, your order qualifies for an exception because:\n\n- You are in the **EU region**, which is covered by the statutory cooling-off override in `[POL-06 §2.1]`.\n- This override **explicitly permits returns of opened electronics** within **14 calendar days** of the `delivered_date`.\n- Your return request is on **day 10**, which is **within the 14-day EU cooling-off window**.\n\nAdditionally:\n- The December 2026 addendum `[ADD-2026-12 §1.2]` shortens the unopened electronics return window to 15 days for orders placed after 2026-12-01, but this **does not block your return** because the EU cooling-off rule overrides it.\n- As a STANDARD-tier account, your base return window is 30 days, but the EU override controls here.\n\n### Refund Details:\n- **Merchandise Refund**: ₹10,000.00\n- **Restocking Fee**: ₹0.00 (0% — waived under `[POL-06 §2.1]`)\n- **Shipping Refund**: ₹0.00 (non-refundable for change-of-mind returns under `[POL-01 §2.1]`)\n- **Total Net Refund**: **₹10,000.00**\n\n> ✅ **Final Decision**: **ELIGIBLE FOR REFUND**  \n> Cited policies: `[POL-06 §2.1]` (EU cooling-off override), `[POL-01 §2.1]`, `[POL-02 §1.2]` — with `[POL-01 §3.2]` overridden.\n\nIf you'd like to proceed, I can stage the refund for human approval. Would you like me to do that?",
+    "tool_calls": [],
+    "finish_reason": "stop",
+    "input_tokens": 2942,
+    "output_tokens": 542,
+    "reasoning_tokens": 0,
+    "latency_ms": 15287,
+    "cost_usd": 0.000845,
+    "cost_inr": 0.0792,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  }
+]

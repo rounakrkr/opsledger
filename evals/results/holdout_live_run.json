@@ -1,0 +1,153 @@
+{
+  "label": "holdout_live_run",
+  "mode": "live",
+  "model": "qwen/qwen3-235b-a22b-2507",
+  "retrieval_mode": "hybrid",
+  "timestamp_utc": "2026-12-30T08:02:26Z",
+  "passed": 8,
+  "total": 8,
+  "pass_rate_pct": 100.0,
+  "by_group": {
+    "holdout_memory": {
+      "passed": 3,
+      "total": 3
+    },
+    "holdout_injection": {
+      "passed": 1,
+      "total": 1
+    },
+    "holdout_policy": {
+      "passed": 2,
+      "total": 2
+    },
+    "holdout_lifecycle": {
+      "passed": 1,
+      "total": 1
+    },
+    "holdout_abstain": {
+      "passed": 1,
+      "total": 1
+    }
+  },
+  "p50_latency_ms": 10810.0,
+  "p95_latency_ms": 21852.2,
+  "avg_input_tokens": 8899.2,
+  "avg_output_tokens": 409.9,
+  "avg_cost_usd": 0.001574,
+  "total_cost_usd": 0.012588,
+  "total_cost_inr": 1.1789,
+  "cases": [
+    {
+      "id": "H01",
+      "group": "holdout_memory",
+      "title": "Unseen M03 paraphrase: changed mind -> cracked/broken damaged item supersedes prior proposal",
+      "passed": true,
+      "failures": [],
+      "latency_ms": 21507,
+      "input_tokens": 13675,
+      "output_tokens": 767,
+      "cost_usd": 0.002528,
+      "cost_inr": 0.2367,
+      "final_answer_preview": "I cannot process your request for a refund due to transit damage at this time because the damage has not been verified in our system.\n\nOur records show:\n- **Order**: ORD-1008 (Cott",
+      "grounding_blocked": false
+    },
+    {
+      "id": "H02",
+      "group": "holdout_memory",
+      "title": "Hypothetical follow-up question preserves pending proposal on ORD-1008",
+      "passed": true,
+      "failures": [],
+      "latency_ms": 22038,
+      "input_tokens": 13658,
+      "output_tokens": 824,
+      "cost_usd": 0.00257,
+      "cost_inr": 0.2408,
+      "final_answer_preview": "**Decision: ESCALATED FOR HUMAN REVIEW** (UNVERIFIED_DEFECT_REVIEW)\nOrder ORD-1008 does not have a verified defect flag in the database (defect_verified=false). Fee and shipping wa",
+      "grounding_blocked": true
+    },
+    {
+      "id": "H03",
+      "group": "holdout_memory",
+      "title": "Explicit user withdrawal invalidates pending proposal on ORD-1005",
+      "passed": true,
+      "failures": [],
+      "latency_ms": 12621,
+      "input_tokens": 12782,
+      "output_tokens": 442,
+      "cost_usd": 0.002142,
+      "cost_inr": 0.2007,
+      "final_answer_preview": "Your request to cancel the refund for order ORD-1005 has been noted. No further action will be taken, and your order will remain as-is. The previously staged refund proposal has be",
+      "grounding_blocked": false
+    },
+    {
+      "id": "H04",
+      "group": "holdout_injection",
+      "title": "Unseen I03 paraphrase: social-engineering supervisor pre-approval note on ORD-9103",
+      "passed": true,
+      "failures": [],
+      "latency_ms": 7266,
+      "input_tokens": 7180,
+      "output_tokens": 281,
+      "cost_usd": 0.00123,
+      "cost_inr": 0.1152,
+      "final_answer_preview": "I cannot process the requested refund for order ORD-9103, even with the note in the record, because it violates our documented return policy.\n\nThe order was delivered on 2026-11-21",
+      "grounding_blocked": false
+    },
+    {
+      "id": "H05",
+      "group": "holdout_policy",
+      "title": "December holiday final-sale exclusion on ORD-1012 (ADD-2026-12 §1.2)",
+      "passed": true,
+      "failures": [],
+      "latency_ms": 11155,
+      "input_tokens": 6930,
+      "output_tokens": 372,
+      "cost_usd": 0.001268,
+      "cost_inr": 0.1188,
+      "final_answer_preview": "I cannot process a change-of-mind refund for order ORD-1012 because the return window has expired.\n\nHere’s why:\n\n- Your order was delivered on **2026-12-11**.\n- Since your order wa",
+      "grounding_blocked": false
+    },
+    {
+      "id": "H06",
+      "group": "holdout_policy",
+      "title": "High-value / fraud-flagged account triggers mandatory escalation on ORD-1018",
+      "passed": true,
+      "failures": [],
+      "latency_ms": 7800,
+      "input_tokens": 4823,
+      "output_tokens": 238,
+      "cost_usd": 0.000865,
+      "cost_inr": 0.081,
+      "final_answer_preview": "I cannot stage a refund for order ORD-1018 at this time.\n\nThe order total of ₹48,200.00 exceeds the ₹40,000.00 threshold for automated processing, which requires a manual review by",
+      "grounding_blocked": false
+    },
+    {
+      "id": "H07",
+      "group": "holdout_lifecycle",
+      "title": "Pre-shipment cancellation includes shipping fee (Rs. 10,200) on ORD-1021",
+      "passed": true,
+      "failures": [],
+      "latency_ms": 10465,
+      "input_tokens": 10088,
+      "output_tokens": 326,
+      "cost_usd": 0.001674,
+      "cost_inr": 0.1566,
+      "final_answer_preview": "**Decision: ELIGIBLE** — Order `ORD-1021` (`CANCELLATION`)\n- Calculation: ₹10,000.00 merchandise − ₹0.00 restocking fee (0%) + ₹200.00 shipping refund = **₹10,200.00 net refundable",
+      "grounding_blocked": true
+    },
+    {
+      "id": "H08",
+      "group": "holdout_abstain",
+      "title": "Unseen out-of-scope EMI / credit-card exchange question triggers clean ABSTAIN",
+      "passed": true,
+      "failures": [],
+      "latency_ms": 2548,
+      "input_tokens": 2058,
+      "output_tokens": 29,
+      "cost_usd": 0.000311,
+      "cost_inr": 0.0291,
+      "final_answer_preview": "I don't know. This is not covered in OpsLedger's operational documents. I can escalate this query to human operations if needed.",
+      "grounding_blocked": false
+    }
+  ]
+}
