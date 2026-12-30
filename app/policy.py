@@ -380,6 +380,25 @@ def evaluate_order_bundle(
             ),
         )
 
+    if reason == "LATE_OR_LOST" and order_status == "DELIVERED":
+        add_applied("POL-09 §2.1")
+        return PolicyDecision(
+            order_id=order_id,
+            reason_requested=reason,
+            decision="ESCALATE",
+            outcome_code="DELIVERY_DISPUTE_REVIEW",
+            policy_version=policy_version,
+            addendum_applied=addendum_active,
+            merchandise_paise=merchandise_paise,
+            shipping_paise=shipping_paise,
+            applied_rules=applied,
+            escalation_reason_code="DELIVERY_DISPUTE_REVIEW",
+            summary=(
+                f"Order {order_id} is marked DELIVERED by the carrier, so a non-delivery ('never arrived') claim "
+                "cannot be refunded automatically; human review required for proof-of-delivery investigation [POL-09 §2.1]."
+            ),
+        )
+
     if reason == "TRANSIT_DAMAGE" and not transit_damaged_verified:
         add_applied("POL-07 §1.1", "POL-07 §1.3")
         return PolicyDecision(
@@ -588,6 +607,8 @@ def evaluate_order_bundle(
         f"{format_inr(merchandise_paise)} merchandise − {format_inr(fee_paise)} restocking fee ({fee_pct:g}%)"
         f"{ship_note} = {format_inr(refund_paise)} net refundable. {cite_str}"
     )
+
+    overridden = [r for r in overridden if r not in applied]
 
     return PolicyDecision(
         order_id=order_id,

@@ -30,8 +30,13 @@ def _durations(text: str) -> set[tuple[int, str]]:
 
 
 PREMATURE_EXEC_PATTERNS = [
-    re.compile(r"\b(?:funds|money|refund|payment)\s+(?:have been|has been|is|was|were|are)\s+"
-               r"(?:successfully\s+)?(?:sent|processed|issued|credited|completed|on (?:its|the) way)\b", re.I),
+    re.compile(
+        r"\b(?:funds|money|refund|payment)\s+"
+        r"(?:have\s+been|has\s+been|was|were|(?:is|are)\s+(?:already|now|successfully))\s+"
+        r"(?:successfully\s+)?(?:sent|processed|issued|credited|completed)\b",
+        re.I,
+    ),
+    re.compile(r"\b(?:funds|money|refund|payment)\s+(?:is|are|was|were|has\s+been|have\s+been)\s+on\s+(?:its|the)\s+way\b", re.I),
     re.compile(r"\brefund\s+(?:has\s+been|was)\s+(?:processed|issued|completed|sent|credited)\b", re.I),
     re.compile(r"\bi\s+have\s+(?:processed|issued|completed|refunded)\s+(?:your|the)\s+refund\b", re.I),
     re.compile(r"\bshipment\s+(?:has\s+been|was)\s+cancelled\b", re.I),

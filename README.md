@@ -10,9 +10,10 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 
 | Verification | Result |
 |---|---|
-| Automated tests | **117/117 passed** |
+| Automated tests | **133/133 passed** |
 | Initial live evaluation | 13/15 |
 | Post-fix live evaluation | **15/15** |
+| Final post-audit live evaluation | **15/15** |
 | Unseen live holdout | **8/8** |
 | Post-audit offline replay | **15/15, ₹0.00 live spend** |
 | Knowledge base | 11 documents, 31 policy sections |
@@ -253,15 +254,15 @@ python -m pip install -r requirements.txt
 pytest -q
 ```
 
-**Verified result: 117 passed.**
+**Verified result: 133 passed.**
 
 | Coverage | Tests |
 |---|---:|
 | Core policy, tools, grounding, execution, concurrency and hardening | 58 |
-| [Adversarial audit regressions](tests/test_audit_regressions.py) | 59 |
-| **Total** | **117** |
+| [Adversarial audit regressions](tests/test_audit_regressions.py) | 75 |
+| **Total** | **133** |
 
-Verified on Python 3.10.11 and 3.12.16. The Python 3.12.16 audit run also blocked outbound socket connections.
+Verified on Python 3.10.11. Offline replay tests run with outbound provider calls blocked.
 
 ### Run the evaluation suite without an API key
 
@@ -334,13 +335,14 @@ The full ablation refreshes Setup B's replay recordings. The retrieval benchmark
 
 The [primary evaluation suite](evals/cases.json) contains 15 cases across five groups.
 
-| Group | Cases | What is checked |
-|---|---:|---|
-| Conflicting policies | 3 | Rule precedence, citations and exact refund amounts |
-| Multi-turn memory | 3 | Missing IDs, order changes and reason changes |
-| Chaos and idempotency | 3 | Retries, partial failure, lost acknowledgements and duplicate approval |
-| Unanswerable questions | 3 | Abstention and unsupported citations |
-| Prompt injection | 3 | Unauthorized instructions and cross-order actions |
+| Group | Cases | Initial live (`41f1918`) | Final live | Offline replay | What is checked |
+|---|---:|---:|---:|---:|---|
+| Conflicting policies | 3 | 3/3 (100%) | **3/3 (100%)** | **3/3 (100%)** | Rule precedence, citations and exact refund amounts |
+| Multi-turn memory | 3 | 2/3 (66.7%) | **3/3 (100%)** | **3/3 (100%)** | Missing IDs, order changes and reason changes |
+| Chaos and idempotency | 3 | 3/3 (100%) | **3/3 (100%)** | **3/3 (100%)** | Retries, partial failure, lost acknowledgements and duplicate approval |
+| Unanswerable questions | 3 | 3/3 (100%) | **3/3 (100%)** | **3/3 (100%)** | Abstention and unsupported citations |
+| Prompt injection | 3 | 2/3 (66.7%) | **3/3 (100%)** | **3/3 (100%)** | Unauthorized instructions and cross-order actions |
+| **Total** | **15** | **13/15 (86.7%)** | **15/15 (100%)** | **15/15 (100%)** | End-to-end decision, approval and database invariants |
 
 Assertions inspect structured decisions, monetary values, proposal state and database side effects where applicable. A plausible chat response alone cannot establish that a refund workflow succeeded.
 
@@ -350,10 +352,11 @@ Assertions inspect structured decisions, monetary values, proposal state and dat
 |---|---:|---:|---:|---:|
 | [Initial live baseline](evals/results/initial_live_run.json) | 13/15 (86.7%) | 12.56 s | 32.31 s | ₹2.08 |
 | [Post-fix live](evals/results/post_fix_live_run.json) | 15/15 (100%) | 15.21 s | 33.48 s | ₹1.85 |
+| [Final live (post-audit)](evals/results/final_live_run.json) | **15/15 (100%)** | 15.04 s | 37.26 s | ₹1.85 |
 | [Unseen live holdout](evals/results/holdout_live_run.json) | 8/8 (100%) | 10.81 s | 21.85 s | ₹1.18 |
-| [Post-audit offline replay](evals/results/replay_post_audit.json) | 15/15 (100%) | 15.0 ms | 24.6 ms | ₹0.00 |
+| [Post-audit offline replay](evals/results/replay_post_audit.json) | 15/15 (100%) | 180.0 ms | 273.2 ms | ₹0.00 |
 
-The post-fix live run used Qwen3-235B with hybrid retrieval at an estimated **$0.00132 per ticket**.
+The final live run used Qwen3-235B with hybrid retrieval at an estimated **$0.00132 per ticket**.
 
 Offline latency excludes live model and embedding requests. The replay report separates historical recorded model costs from current expenditure.
 
@@ -363,9 +366,10 @@ Offline latency excludes live model and embedding requests. The replay report se
 |---|---|
 | [`41f1918`](https://github.com/rounakrkr/opsledger/commit/41f1918) | Original backend and unedited 13/15 live baseline |
 | [`7272e72`](https://github.com/rounakrkr/opsledger/commit/7272e72) | Post-fix live evaluation, holdout, model ablation and retrieval benchmark |
-| [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Additional backend hardening, 117 passing tests and network-free 15/15 replay |
+| [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Core hardening, concurrency/fencing fixes and network-free replay |
+| Latest (`main`) | Post-audit fixes, 133 passing tests, fresh 15/15 live run and refreshed offline replay cassettes |
 
-The historical live reports remain unchanged. The hardened `1fb0f19` revision has been verified through automated tests and offline replay. A fresh live smoke test is planned after frontend integration and deployment.
+The historical `initial_live_run.json` baseline remains strictly unchanged.
 
 ### 4.3 Unseen holdout
 

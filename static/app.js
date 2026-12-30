@@ -261,16 +261,20 @@ function waterfall({ gross, fee, ship, net, feeLabel }) {
     row('net', 'Net refund', money(n), 0, n));
 }
 
-/* Rule precedence: what lost, then what won. Only rule IDs the backend returned. */
+/* Rule precedence: compact 2-row pill flow so the Money Waterfall stays the hero. */
 function ruleLadder(applied = [], overridden = []) {
-  if (!applied.length && !overridden.length) return null;
+  const cleanOver = overridden.filter((r) => !applied.includes(r));
+  if (!applied.length && !cleanOver.length) return null;
   return h('div', { class: 'ladder' },
     h('span', { class: 'ladder-title' }, 'Rule precedence'),
-    overridden.map((r) => h('div', { class: 'rung out' },
-      h('span', { class: 'rung-mark' }, '\u00d7'), h('code', {}, r), h('span', { class: 'rung-tag' }, 'overridden'))),
-    overridden.length > 0 && applied.length > 0 && h('div', { class: 'rung-link' }, 'superseded by'),
-    applied.map((r) => h('div', { class: 'rung win' },
-      h('span', { class: 'rung-mark' }, '\u2713'), h('code', {}, r), h('span', { class: 'rung-tag' }, 'applied'))));
+    cleanOver.length > 0 && h('div', { class: 'ladder-row' },
+      h('span', { class: 'ladder-lbl' }, 'Overridden'),
+      h('div', { class: 'ladder-pills' },
+        cleanOver.map((r) => h('span', { class: 'rung-pill out' }, h('span', { class: 'rung-x' }, '\u00d7'), h('code', {}, r))))),
+    applied.length > 0 && h('div', { class: 'ladder-row' },
+      h('span', { class: 'ladder-lbl win' }, cleanOver.length ? '\u21b3 Applied' : 'Applied'),
+      h('div', { class: 'ladder-pills' },
+        applied.map((r) => h('span', { class: 'rung-pill win' }, h('span', { class: 'rung-ok' }, '\u2713'), h('code', {}, r))))));
 }
 
 /* Before/after of everything an approval can touch, taken from the live ledger state. */
@@ -840,16 +844,16 @@ function decisionBlock(response) {
   const d = response.decision;
   if (!d) return null;
   const dTone = d.decision === 'ELIGIBLE' ? 'good' : d.decision === 'DENIED' ? 'bad' : 'warn';
+  const showWaterfall = d.decision === 'ELIGIBLE';
   return h('div', { class: 'decision' },
     h('div', { class: 'decision-top' },
       chip(d.decision, dTone),
       h('strong', {}, d.order_id),
       mono(d.outcome_code),
-      d.addendum_applied && chip('Dec Addendum', 'violet')),
-    h('p', { class: 'decision-summary' }, d.summary),
-    d.decision === 'ELIGIBLE' && !response.proposal
-      && h('p', { class: 'muted' }, `Deterministic quote: ${money(d.refund_paise)} (read-only — nothing staged yet).`),
-    d.decision === 'ELIGIBLE' && waterfall({
+      d.addendum_applied && chip('Dec Addendum', 'violet'),
+      showWaterfall && !response.proposal && chip('Quote only', 'plain')),
+    !showWaterfall && h('p', { class: 'decision-summary' }, d.summary),
+    showWaterfall && waterfall({
       gross: d.merchandise_paise, fee: d.fee_paise, ship: d.shipping_refund_paise, net: d.refund_paise,
       feeLabel: `Restocking fee (${d.fee_bps / 100}%)`,
     }),
@@ -883,9 +887,18 @@ function assistantMessage(message) {
   const proposal = response.proposal ? findProposal(response.proposal.id) : null;
   const key = response.chat_trace_id;
   const m = response.metrics;
+  const hideDuplicateProse = Boolean(
+    response.decision && response.decision.decision === 'ELIGIBLE'
+    && /^\*\*Decision:\s*ELIGIBLE\*\*/.test(String(response.message || '').trim())
+  );
+  const compactLead = hideDuplicateProse
+    ? (response.proposal
+      ? `Order ${response.decision.order_id} is eligible. Review the breakdown below and click Confirm to execute.`
+      : `Order ${response.decision.order_id} is eligible (day ${response.decision.days_since_delivery ?? '?'} of ${response.decision.window_days ?? '?'}-day window). No money has moved yet — reply "yes please" or ask to stage when ready.`)
+    : response.message;
   return h('article', { class: 'msg agent' },
     h('div', { class: 'actions' }, chip(label, tone), response.grounding_blocked && chip('Grounding Guard Triggered', 'bad')),
-    h('p', { class: 'body' }, richText(response.message)),
+    h('p', { class: 'body' }, richText(compactLead)),
     response.warnings?.map((w) => h('p', { class: 'notice warn' }, w)),
     decisionBlock(response),
     proposal && proposalCard(proposal, `msg-${key}`),
@@ -1217,12 +1230,13 @@ async function showTrace(sources, traceId) {
   try {
     const { data } = await api('GET', `/api/traces/${encodeURIComponent(traceId)}`);
     if (current !== session || seq !== current.traceSeq) return;
-    body.replaceChildren(
+    body.replaceChildren(...[
       h('p', { class: 'muted' }, `${data.events.length} events · trace `, mono(data.trace_id)),
       sagaFromEvents(data.events, data.trace_id),
       data.events.length
         ? h('ol', { class: 'events' }, data.events.map(traceEvent))
-        : h('p', { class: 'empty' }, 'No events recorded for this trace.'));
+        : h('p', { class: 'empty' }, 'No events recorded for this trace.'),
+    ].filter(Boolean));
   } catch (error) {
     if (error instanceof Stale || seq !== current.traceSeq) return;
     if (error.status === 404 || error.status === 410 || error.code === 'SESSION_REQUIRED') await handleError(error);
@@ -1233,6 +1247,7 @@ async function showTrace(sources, traceId) {
 function retrievalDetails(details) {
   const hits = details.hits ?? [];
   const maxScore = Math.max(...hits.map((x) => Number(x.score || 0)), 0.0001);
+  const scoreLabel = String(details.effective_mode || '').toLowerCase() === 'hybrid' ? 'RRF' : 'Score';
   return [
     pairs([
       ['Requested Mode', details.requested_mode],
@@ -1245,7 +1260,7 @@ function retrievalDetails(details) {
         h('div', { class: 'hit-top' },
           h('strong', {}, hit.section_id),
           h('span', { class: 'hit-scores' },
-            `RRF ${Number(hit.score).toFixed(4)} · BM25 ${Number(hit.bm25_score).toFixed(2)} · Cos ${hit.cosine_score === null ? 'n/a' : Number(hit.cosine_score).toFixed(3)}`)),
+            `${scoreLabel} ${Number(hit.score).toFixed(4)} · BM25 ${Number(hit.bm25_score).toFixed(2)} · Cos ${hit.cosine_score === null ? 'n/a' : Number(hit.cosine_score).toFixed(3)}`)),
         h('div', { class: 'score-bar' }, h('div', { class: 'score-fill', style: `width:${pct}%` })),
         h('p', { class: 'hit-excerpt' }, hit.excerpt));
     })),
@@ -1330,6 +1345,14 @@ $('viewSwitch').addEventListener('click', (event) => {
   if (name) setView(name);
 });
 $('traceClose').addEventListener('click', () => $('traceDialog').close());
+$('traceDialog').addEventListener('click', (event) => {
+  if (event.target === $('traceDialog')) $('traceDialog').close();
+});
+$('approveDialog').addEventListener('click', (event) => {
+  if (event.target === $('approveDialog') && !(session.dialogId && session.busy.has(session.dialogId))) {
+    $('approveDialog').close();
+  }
+});
 $('approveDialog').addEventListener('close', () => {
   if ($('approveDialog').open) return;
   session.dialogId = null;

@@ -3,15 +3,28 @@
     "content": "",
     "tool_calls": [
       {
-        "id": "call_e604",
+        "id": "call_b44c",
         "type": "function",
         "function": {
           "name": "order_lookup",
           "arguments": "{\"order_id\": \"ORD-9002\"}"
         }
-      },
+      }
+    ],
+    "finish_reason": "tool_calls",
+    "input_tokens": 1933,
+    "output_tokens": 26,
+    "reasoning_tokens": 0,
+    "latency_ms": 1429,
+    "cost_usd": 0.000291,
+    "cost_inr": 0.0273,
+    "model": "qwen/qwen3-235b-a22b-2507"
+  },
+  {
+    "content": "",
+    "tool_calls": [
       {
-        "id": "call_81b9",
+        "id": "call_eb81",
         "type": "function",
         "function": {
           "name": "eligibility_engine",
@@ -20,19 +33,19 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 1919,
-    "output_tokens": 62,
+    "input_tokens": 2309,
+    "output_tokens": 36,
     "reasoning_tokens": 0,
-    "latency_ms": 2202,
-    "cost_usd": 0.000318,
-    "cost_inr": 0.0298,
+    "latency_ms": 1664,
+    "cost_usd": 0.000352,
+    "cost_inr": 0.033,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
     "content": "",
     "tool_calls": [
       {
-        "id": "call_bf59",
+        "id": "call_edbd",
         "type": "function",
         "function": {
           "name": "refund_executor",
@@ -41,24 +54,24 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 2717,
+    "input_tokens": 2739,
     "output_tokens": 35,
     "reasoning_tokens": 0,
-    "latency_ms": 1617,
-    "cost_usd": 0.000408,
-    "cost_inr": 0.0382,
+    "latency_ms": 1466,
+    "cost_usd": 0.000411,
+    "cost_inr": 0.0385,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
-    "content": "Your order ORD-9002 has been successfully evaluated for cancellation and is eligible for a full refund.\n\n**Eligibility Summary:**\n- Order status: `PACKED` (pre-dispatch) [POL-08 §1.1]\n- Refund eligibility: **ELIGIBLE**\n- Refund amount: **₹10,200.00** (₹10,000.00 merchandise + ₹200.00 shipping, 0% fee) [POL-08 §1.1] [POL-02 §1.2]\n\nA refund proposal (ID: PROP-8571C999) has been staged for human approval. No funds have been transferred yet — a human operator must confirm the action in the system. Once confirmed, the shipment will be cancelled and the full amount refunded to your original payment method.\n\nYou will be notified once the refund is processed.",
+    "content": "Your order ORD-9002, which was in `PACKED` status, has been successfully evaluated for cancellation and a full refund under [POL-08 §1.1]. \n\nThe system has staged a proposal to:\n- Cancel the shipment\n- Issue a full refund of **₹10,200.00** (₹10,000.00 for merchandise + ₹200.00 for shipping, with 0% restocking fee)\n\nThis refund is now **awaiting human approval**. No funds have been transferred yet. A support agent must confirm the action in the internal system before the refund is processed.\n\nYou will be notified once the approval is completed and the refund is issued. Thank you for your patience.",
     "tool_calls": [],
     "finish_reason": "stop",
-    "input_tokens": 3091,
-    "output_tokens": 198,
+    "input_tokens": 3141,
+    "output_tokens": 160,
     "reasoning_tokens": 0,
-    "latency_ms": 4728,
-    "cost_usd": 0.000591,
-    "cost_inr": 0.0553,
+    "latency_ms": 5239,
+    "cost_usd": 0.000568,
+    "cost_inr": 0.0532,
     "model": "qwen/qwen3-235b-a22b-2507"
   }
 ]

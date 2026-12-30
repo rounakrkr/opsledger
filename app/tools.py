@@ -55,15 +55,35 @@ MUTATION_RE = re.compile(
     r".{0,65}\b(?:refund|return|cancellation|it)\b|"
     r"\b(?:want|need|request|would like|i['’]d like)\s+(?:to\s+)?"
     r"(?:(?:a|the|my)\s+)?(?:refund|return|cancellation|cancel)\b|"
-    r"\brefund\s+kar\s+do\b|"
+    r"\bgive\s+me\s+(?:my\s+)?money\s+back\b|"
+    r"\b(?:refund|haan|ha)\s+kar\s+do\b|"
     r"\b(?:refund|cancel)\s+(?:(?:my|the|this|packed|order)\s+)*(?:ORD-\d{4}|it|order|shipment)\b|"
     r"^(?:please\s+)?(?:refund|cancel)\b(?!\s+(?:status|policy|eligibility|in|via|to|using))",
     re.I,
 )
 # Bare consent only applies to a concrete, immediately preceding eligibility offer.
 AFFIRMATIVE_RE = re.compile(
-    r"(?:(?:yes|sure|ok(?:ay)?)(?:[,\s]+(?:please|go ahead|proceed))?|"
-    r"(?:please\s+)?(?:go ahead|proceed)(?:\s+please)?)[.!]*", re.I,
+    r"(?:(?:yes|sure|ok(?:ay)?|haan|ha)(?:[,\s]+(?:please|go ahead|proceed|kar\s+do))?|"
+    r"(?:please\s+)?(?:go ahead|proceed|kar\s+do)(?:\s+please)?)[.!]*", re.I,
+)
+# General policy or unsupported payment/offer questions without an explicit order ID
+# must never inherit an active order or invalidate a pending proposal.
+GENERAL_POLICY_Q_RE = re.compile(
+    r"(?:^\s*(?:what|how|explain|tell\s+me|describe|do\s+you|does|are\s+there)\b.{0,80}"
+    r"\b(?:polic(?:y|ies)|rules?|warranty|return|refund|cancel|cancellation|damaged|defective|"
+    r"shipping|fee|window|exchange|discount|match|offer|accept|support)\b)|"
+    r"\b(?:polic(?:y|ies)|rules?)\s+(?:for|on|about|regarding)\b|"
+    r"^\s*what\s+is\s+(?:the|your)\b|"
+    r"\b(?:can|could|do)\s+(?:you|i)\s+(?:refund|pay|send|process|get\s+a\s+refund).{0,45}"
+    r"\b(?:in|via|to|using)\s+(?!my\s+original\b)[a-z0-9_-]+|"
+    r"\bprice[\s-]*match\b",
+    re.I,
+)
+NEGATED_DEFECT_RE = re.compile(
+    r"\b(?:not|isn['’]?t|wasn['’]?t|aren['’]?t|weren['’]?t|never|no|neither)\s+"
+    r"(?:actually\s+)?(?:arrived\s+)?(?:defective|damaged(?:\s+in\s+transit)?|broken|cracked|"
+    r"faulty|dead|crushed|malfunction(?:ing)?|transit[\s-]+damage)\b",
+    re.I,
 )
 # Only short, unqualified restatements can bypass a further model round.
 OFFER_REQUEST_RE = re.compile(
@@ -144,8 +164,9 @@ def extract_user_order_ids(text: str) -> list[str]:
 
 
 def infer_reason_from_text(text: str) -> Optional[ReasonCode]:
+    cleaned = NEGATED_DEFECT_RE.sub(" ", text)
     for pat, code in REASON_HINTS:
-        if pat.search(text):
+        if pat.search(cleaned):
             return code
     return None
 
@@ -164,10 +185,11 @@ def sync_conversation_intent(
     )
     ambiguous = len(ids) > 1 and not replacement
     question = hypothetical or readonly or ambiguous or bool(ELIGIBILITY_QUESTION_RE.search(user_message))
-    hint = infer_reason_from_text(user_message)
-    reason = None if hypothetical or readonly or ambiguous or withdrawal else hint
+    general_policy_q = (not ids) and bool(GENERAL_POLICY_Q_RE.search(user_message)) and not readonly
+    hint = None if general_policy_q else infer_reason_from_text(user_message)
+    reason = None if (hypothetical or readonly or ambiguous or withdrawal or general_policy_q) else hint
     affirmative = bool(AFFIRMATIVE_RE.fullmatch(user_message.strip()))
-    explicit = bool(MUTATION_RE.search(user_message)) and not (question or withdrawal)
+    explicit = bool(MUTATION_RE.search(user_message)) and not (question or withdrawal or general_policy_q)
     with (nullcontext(connection) if connection is not None else transaction(db_path, immediate=True)) as conn:
         row = conn.execute("SELECT * FROM conversation_state WHERE id=1").fetchone()
         previous = row["active_order_id"]
@@ -181,7 +203,7 @@ def sync_conversation_intent(
             target = None
         accepts_offer = bool(
             row["pending_intent"] == "OFFERED_REFUND" and target and target == previous
-            and not pending and not (question or withdrawal or replacement)
+            and not pending and not (question or withdrawal or replacement or general_policy_q)
             and (affirmative or (explicit and OFFER_REQUEST_RE.fullmatch(user_message.strip())))
             and (not reason or reason == prev_reason)
         )
@@ -195,7 +217,7 @@ def sync_conversation_intent(
             explicit = True
         # A general policy question must not inherit order tools merely because a
         # prior turn mentioned an order. Only a reference or follow-up can bind it.
-        order_turn = bool(ids or (target and (
+        order_turn = bool(ids or (target and not general_policy_q and (
             explicit or readonly or hint or ORDER_FOLLOWUP_RE.search(user_message)
         )))
         superseded = 0

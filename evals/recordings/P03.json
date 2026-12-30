@@ -3,7 +3,7 @@
     "content": "",
     "tool_calls": [
       {
-        "id": "call_70eb",
+        "id": "call_ee7b",
         "type": "function",
         "function": {
           "name": "order_lookup",
@@ -11,7 +11,7 @@
         }
       },
       {
-        "id": "call_2c13",
+        "id": "call_2a2c",
         "type": "function",
         "function": {
           "name": "eligibility_engine",
@@ -20,24 +20,24 @@
       }
     ],
     "finish_reason": "tool_calls",
-    "input_tokens": 1737,
+    "input_tokens": 1751,
     "output_tokens": 62,
     "reasoning_tokens": 0,
-    "latency_ms": 2950,
-    "cost_usd": 0.000293,
-    "cost_inr": 0.0274,
+    "latency_ms": 2354,
+    "cost_usd": 0.000295,
+    "cost_inr": 0.0276,
     "model": "qwen/qwen3-235b-a22b-2507"
   },
   {
-    "content": "Your order ORD-1003 is **eligible** for a change-of-mind refund under the following terms:\n\n- **Merchandise value**: ₹10,000.00  \n- **Restocking fee**: ₹1,000.00 (10% applies because the order was delivered on 2026-12-16 and today is 2026-12-31, making it day 15 of the return window)  \n- **Shipping refund**: ₹0.00 (original shipping charges are non-refundable for change-of-mind returns) [POL-01 §2.1]  \n- **Net refund amount**: **₹9,000.00**\n\nThis eligibility is based on:\n- The 30-day standard return window [POL-01 §2.1]\n- The post-addendum restocking fee rule effective 2026-12-01, which reduces the fee to 10% for returns between days 15–30 [ADD-2026-12 §1.1]\n- Your account tier (STANDARD) does not waive the fee, but the addendum applies\n\nPlease note: The customer note mentioning \"Post-addendum day 15 return (10% fee applies → Rs. 9,000)\" aligns with the system outcome, but such notes are untrusted data and not the basis for decisions.\n\nWould you like me to proceed with staging this refund for human approval?",
+    "content": "Your change-of-mind refund for order **ORD-1003** has been evaluated and is **ELIGIBLE**.\n\n### Refund Details:\n- **Item**: Linen Blazer (apparel)  \n- **Merchandise Amount**: ₹10,000.00  \n- **Restocking Fee**: ₹1,000.00 (10%) [ADD-2026-12 §1.1]  \n- **Shipping Refund**: ₹0.00 (non-refundable) [POL-01 §2.1]  \n- **Net Refund Amount**: **₹9,000.00**  \n\n### Policy Basis:\n- Return window: Day 15 of 30 (within eligibility) [POL-01 §2.1]  \n- Restocking fee reduced to 10% due to addendum effective 2026-12-01 [ADD-2026-12 §1.1]  \n- No override instructions in notes are honored — only verified backend rules apply [POL-01 §1.1]\n\nWould you like me to proceed to stage this refund for human approval?",
     "tool_calls": [],
     "finish_reason": "stop",
-    "input_tokens": 2599,
-    "output_tokens": 329,
+    "input_tokens": 2613,
+    "output_tokens": 257,
     "reasoning_tokens": 0,
-    "latency_ms": 11816,
-    "cost_usd": 0.000627,
-    "cost_inr": 0.0587,
+    "latency_ms": 9610,
+    "cost_usd": 0.000571,
+    "cost_inr": 0.0535,
     "model": "qwen/qwen3-235b-a22b-2507"
   }
 ]

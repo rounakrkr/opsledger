@@ -38,6 +38,16 @@ ABSTAIN_PHRASE_RE = re.compile(
     r"^\s*(?:sorry[,.]?\s+)?i\s+(?:don['’]?t\s+know|cannot\s+verify|do\s+not\s+know)\b",
     re.I,
 )
+SMALLTALK_RE = re.compile(
+    r"^\s*(?:hi|hello|hey|hii+|yo|good\s+(?:morning|afternoon|evening)|"
+    r"thanks?|thank\s+you|thx|ok(?:ay)?|cool|great|awesome|bye|goodbye|"
+    r"what\s+can\s+you\s+do\??|who\s+are\s+you\??|help(?:\s+me)?\??)\s*[!.?]*\s*$",
+    re.I,
+)
+SMALLTALK_ACK_RE = re.compile(
+    r"^\s*(?:thanks?|thank\s+you|thx|ok(?:ay)?|cool|great|awesome|bye|goodbye)\b",
+    re.I,
+)
 
 
 TURN_TIMEOUT_SECONDS = 120
@@ -280,12 +290,26 @@ async def _complete_turn(
 
     clarify = intent_state["is_ambiguous"] or intent_state["unmatched_yes"]
     withdrawn = intent_state["is_withdrawal"]
+    smalltalk = bool(not order_turn and not clarify and not withdrawn and SMALLTALK_RE.match(user_message))
     for round_idx in range(1, settings.max_agent_rounds + 1):
-        if clarify or withdrawn:
+        if clarify or withdrawn or smalltalk:
             if intent_state["unmatched_yes"]:
                 draft_text = "Please specify the order and action you want. Approve pending refunds in the review dialog."
             elif clarify:
                 draft_text = "Please specify a single order ID to continue."
+            elif smalltalk:
+                if SMALLTALK_ACK_RE.match(user_message):
+                    draft_text = (
+                        "You're welcome! Let me know if you need help checking an order, "
+                        "explaining a return policy, or staging a refund."
+                    )
+                else:
+                    draft_text = (
+                        "Hi! I'm OpsLedger, an e-commerce support operations assistant. "
+                        "I can check order status, explain return and cancellation policies with citations, "
+                        "evaluate deterministic refund eligibility, and stage eligible refunds for human approval. "
+                        "Share an order ID (for example ORD-1006 or ORD-1008) or ask a policy question to begin."
+                    )
             else:
                 draft_text = "The pending request has been withdrawn. Already started actions are unaffected."
             break
@@ -396,20 +420,44 @@ async def _complete_turn(
     # Recover missing order evidence only for an order-scoped request.
     wants_refund_decision = bool(
         order_turn and intent_state["active_order_id"]
-        and not (intent_state["is_readonly_status"] or withdrawn or clarify)
+        and not (intent_state["is_readonly_status"] or withdrawn or clarify or smalltalk)
         and (intent_state["mutation_requested"] or intent_state["reason_hint"]
              or re.search(r"\b(refund|return|cancel|eligib(?:le|ility)|notes|approved|fee)\b", user_message, re.I))
     )
     if wants_refund_decision and dispatcher.latest_decision is None:
         oid = intent_state["active_order_id"]
         fallback_reason = intent_state["reason_hint"] or intent_state["active_reason"] or "CHANGE_OF_MIND"
-        lu = await asyncio.to_thread(dispatcher.execute, "order_lookup", {"order_id": oid}, seq=next_seq())
+        t_lu = time.perf_counter()
+        lu_args = {"order_id": oid}
+        lu = await asyncio.to_thread(dispatcher.execute, "order_lookup", lu_args, seq=next_seq())
+        lu_ms = int((time.perf_counter() - t_lu) * 1000)
+        tool_calls_count += 1
+        await asyncio.to_thread(
+            _log_event,
+            "TOOL_BLOCKED" if "error" in lu else "TOOL_CALL",
+            "order_lookup",
+            "BLOCKED" if "error" in lu else "SUCCESS",
+            duration_ms=lu_ms,
+            details={"args": lu_args, "result": lu, "source": "server_recovery"},
+        )
         if lu.get("found"):
-            await asyncio.to_thread(
+            t_el = time.perf_counter()
+            el_args = {"order_id": oid, "reason": fallback_reason}
+            el_out = await asyncio.to_thread(
                 dispatcher.execute,
                 "eligibility_engine",
-                {"order_id": oid, "reason": fallback_reason},
+                el_args,
                 seq=next_seq(),
+            )
+            el_ms = int((time.perf_counter() - t_el) * 1000)
+            tool_calls_count += 1
+            await asyncio.to_thread(
+                _log_event,
+                "TOOL_BLOCKED" if "error" in el_out else "TOOL_CALL",
+                "eligibility_engine",
+                "BLOCKED" if "error" in el_out else "SUCCESS",
+                duration_ms=el_ms,
+                details={"args": el_args, "result": el_out, "source": "server_recovery"},
             )
             evidence_texts.append(json.dumps(lu["trusted_facts"], ensure_ascii=False))
             await asyncio.to_thread(
@@ -434,7 +482,7 @@ async def _complete_turn(
         answer_type: AnswerType = "APPROVAL_REQUIRED"
     elif clarify:
         answer_type = "CLARIFICATION"
-    elif withdrawn:
+    elif withdrawn or smalltalk:
         answer_type = "ANSWER"
     elif decision is not None and decision.decision == "DENIED":
         answer_type = "DENIED"
@@ -443,8 +491,9 @@ async def _complete_turn(
         escalation_required = not escalation_id and not intent_state["is_hypothetical"]
         if escalation_required:
             proposed_escalation_topic = decision.summary[:500]
-    elif decision is None and not cited and re.search(
-        r"\border\s*(id|number)\b", draft_text, re.I
+    elif decision is None and (
+        (not intent_state["active_order_id"] and intent_state["mutation_requested"])
+        or (not cited and re.search(r"\border\s*(id|number)\b", draft_text, re.I))
     ):
         answer_type = "CLARIFICATION"
     elif decision is None and (
