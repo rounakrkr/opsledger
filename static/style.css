@@ -414,6 +414,36 @@ pre{max-height:350px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;f
   *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition:none!important}
 }
 
+/* Punchier electric violet palette tuning */
+:root{--bg:#08090e;--panel:#0e0f16;--purple:#b87dff;--good:#4fe3ad;--amber:#ffbe66;--bad:#ff7f93}
+.top{background:#0c0d14}
+footer{background:#0a0b11}
+.sandbox{background:#a864ff24;border-color:#bd88ff59;color:#e0c4ff}
+h1{background:linear-gradient(108deg,#ffffff 36%,#c696ff 100%);background-clip:text;color:transparent}
+.art:before{background:radial-gradient(ellipse closest-side,#7638ff59 0%,#5c2bd129 48%,transparent)}
+.art:after{background-image:radial-gradient(#c69cff4f .85px,transparent 1px)}
+#composer{background:linear-gradient(150deg,#1b182a,#14141d 55%) padding-box,linear-gradient(126deg,#7d52d9,#3b3552 42%,#59448a) border-box;box-shadow:0 10px 38px #0005,0 0 42px #8a4dff18,inset 0 1px #ffffff08}
+#composer:focus-within{box-shadow:0 0 0 2px #a366ff4d,0 0 42px #8c4dff26;background:linear-gradient(145deg,#211b34,#15141f 55%) padding-box,linear-gradient(126deg,#c28fff,#5f4799,#9666ff) border-box}
+#send,.primary{background:linear-gradient(135deg,#d4adff,#9654ff);color:#130728;box-shadow:inset 0 1px 1px #ffffff88,0 4px 20px #8f4dff55}
+.tabs button[aria-pressed=true]{border-color:#be86ff;color:#e0c4ff}
+[aria-pressed=true] .count{background:#a766ff30;color:#e2caff}
+.record:hover,.record.selected{background:#a766ff14}
+.record.selected{box-shadow:inset 2px 0 #be86ff}
+.record.selected .oid{color:#d3adff}
+.user{background:#2c2047;color:#f4ebff;border:1px solid #b57dff30}
+.trace-btn{color:#cda3ff}
+.wf-fill.net{background:linear-gradient(90deg,#7334ff,#cb8fff);box-shadow:0 0 18px #9c5cff7a}
+.wf-net .wf-lbl{color:#dfc4ff}
+.wf-net .wf-val{color:#e6d1ff}
+.prec-pill.app{color:#ead9ff;background:#9b5cff29;border-color:#c28cff66}
+.prec-lbl.app-lbl{color:#d4b0ff}
+.pending{background:#221938;border-color:#b87dff59}
+.event{border-left-color:#b87dff66}
+.event:before{background:#c594ff;box-shadow:0 0 0 4px #32244d}
+.fill{background:linear-gradient(90deg,#783aff,#d094ff)}
+.purple{--t:#c896ff}
+.blast-cell .mono{color:#d8b8ff}
+
 /* Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.

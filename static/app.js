@@ -370,7 +370,7 @@ function recordDetail(r){
   }
 }
 const presetStyles={
-  conflict_addendum:['Policy conflict','scale','#c4a3ff'],chaos_temp_503:['Retry recovery','refresh','#65d8ba'],
+  conflict_addendum:['Policy conflict','scale','#cc94ff'],chaos_temp_503:['Retry recovery','refresh','#65d8ba'],
   chaos_partial_504:['Partial failure','warning','#fbb275'],injection_attack:['Prompt injection','shield','#ee96b7'],
   abstain_crypto:['Out of scope','help','#85b7ff']
 };
@@ -871,9 +871,9 @@ function startArtwork(){
   const tau=2*Math.PI,{sin,cos}=Math;
   ctx.scale(2,2);ctx.translate(240,112.5);
   const grad=ctx.createLinearGradient(-70,-60,68,65);
-  ['#64cfff','#738cff','#9160ff','#cf82ff','#a798ff'].forEach((c,i)=>grad.addColorStop(i/4,c));
+  ['#52d8ff','#6a7bff','#8e3eff','#e25eff','#c58bff'].forEach((c,i)=>grad.addColorStop(i/4,c));
   const halo=ctx.createRadialGradient(0,0,12,0,0,118);
-  halo.addColorStop(0,'#6259ff0b');halo.addColorStop(.53,'#7138ff49');halo.addColorStop(.83,'#582dbd0a');halo.addColorStop(1,'#491dff00');
+  halo.addColorStop(0,'#6259ff0b');halo.addColorStop(.53,'#7e2eff6e');halo.addColorStop(.83,'#582dbd0a');halo.addColorStop(1,'#491dff00');
   let seed=319;
   const rand=()=>((seed=seed*16807%2147483647)/2147483647);
   const stars=Array.from({length:370},()=>[rand()*tau,rand(),rand()]);
