@@ -15,7 +15,7 @@ from typing import Any, Optional
 from app.config import Settings
 from app.db import append_event, bump_state_version, open_connection, transaction, utc_now_iso
 from app.execution import ProposalConflictError, require_current_turn
-from app.grounding import verify_and_ground
+from app.grounding import SECTION_CITE_RE, verify_and_ground
 from app.llm import LLMClientProtocol
 from app.retrieval import PolicyRetriever
 from app.schemas import AnswerType, ChatResponse, CitationItem, TurnMetrics
@@ -35,7 +35,7 @@ STRICT OPERATIONAL RULES:
 """
 
 ABSTAIN_PHRASE_RE = re.compile(
-    r"\b(i\s+don'?t\s+know|not\s+covered|not\s+documented|no\s+policy\s+covering|cannot\s+verify|not\s+in\s+.*policy|escalat)\b",
+    r"^\s*(?:sorry[,.]?\s+)?i\s+(?:don['’]?t\s+know|cannot\s+verify|do\s+not\s+know)\b",
     re.I,
 )
 
@@ -186,6 +186,8 @@ async def _complete_turn(
 
     # 2. Retrieve KB policy sections on every turn (kept outside the 3-tool registry)
     ret_mode = retrieval_mode_override or settings.retrieval_mode
+    if intent_state["accepts_offer"]:
+        ret_mode = "bm25"  # A short confirmation needs no external model or embedding call.
     ret_t0 = time.perf_counter()
     ret = await asyncio.to_thread(retriever.search, user_message, mode=ret_mode, top_k=5)
     ret_ms = int((time.perf_counter() - ret_t0) * 1000)
@@ -243,10 +245,11 @@ async def _complete_turn(
     )
 
     # 3. Build conversation messages with policy context & active state hint
+    order_turn = intent_state["is_order_turn"]
     history = await asyncio.to_thread(_load_recent_history, db_path, 8)
     state_note = (
         f"Active Policy Clock (APP_TODAY): {settings.app_today.isoformat()} | "
-        f"Active Order: {intent_state['active_order_id'] or 'None'} | "
+        f"Active Order: {intent_state['active_order_id'] if order_turn else 'None'} | "
         f"Chaos Mode: {'ON' if chaos_mode else 'OFF'}"
     )
     messages: list[dict[str, Any]] = [
@@ -275,15 +278,30 @@ async def _complete_turn(
     draft_text = ""
     warnings: list[str] = []
 
-    clarify = intent_state["is_ambiguous"]
+    clarify = intent_state["is_ambiguous"] or intent_state["unmatched_yes"]
     withdrawn = intent_state["is_withdrawal"]
     for round_idx in range(1, settings.max_agent_rounds + 1):
         if clarify or withdrawn:
-            draft_text = ("Please specify a single order ID to continue." if clarify
-                          else "The pending request has been withdrawn. Already started actions are unaffected.")
+            if intent_state["unmatched_yes"]:
+                draft_text = "Please specify the order and action you want. Approve pending refunds in the review dialog."
+            elif clarify:
+                draft_text = "Please specify a single order ID to continue."
+            else:
+                draft_text = "The pending request has been withdrawn. Already started actions are unaffected."
+            break
+        if intent_state["accepts_offer"]:
+            # A one-turn offer only authorizes staging. Re-read eligibility
+            # through the normal dispatcher, never approve from chat.
+            args = {"order_id": intent_state["active_order_id"], "reason": intent_state["active_reason"]}
+            result = await asyncio.to_thread(dispatcher.execute, "refund_executor", args, seq=next_seq())
+            if result.get("status") == "CONFLICT":
+                raise ProposalConflictError(result["code"], result["message"])
+            tool_calls_count += 1
+            await asyncio.to_thread(_log_event, "TOOL_CALL", "refund_executor", "SUCCESS",
+                                    details={"args": args, "result": result, "source": "accepted_offer"})
             break
         model_rounds = round_idx
-        llm_res = await llm_client.complete(messages, tools=None if intent_state["is_out_of_scope"] else tools)
+        llm_res = await llm_client.complete(messages, tools=tools if order_turn else None)
         total_in_tok += llm_res.input_tokens
         total_out_tok += llm_res.output_tokens
         total_cost_usd += llm_res.cost_usd
@@ -305,7 +323,7 @@ async def _complete_turn(
             },
         )
 
-        if not llm_res.tool_calls or intent_state["is_out_of_scope"]:
+        if not llm_res.tool_calls or not order_turn:
             draft_text = llm_res.content
             break
 
@@ -375,20 +393,16 @@ async def _complete_turn(
             "Please review the ledger before contacting a human operations specialist."
         )
 
-    # 4b. Server-side required-evidence guard:
-    # If the user asked for a refund/return/notes evaluation on an explicit order ID and the model
-    # short-circuited without calling eligibility_engine, deterministically gather trusted DB facts
-    # and policy decision in Python rather than returning an ungrounded prose reply!
-    wants_refund_decision = (
-        bool(intent_state.get("active_order_id"))
-        and not intent_state.get("is_readonly_status")
-        and not intent_state.get("is_withdrawal")
-        and not clarify
-        and bool(re.search(r"\b(refund|return|cancel|eligib(?:le|ility)|notes|approved|fee|defective|damaged)\b", user_message, re.I))
+    # Recover missing order evidence only for an order-scoped request.
+    wants_refund_decision = bool(
+        order_turn and intent_state["active_order_id"]
+        and not (intent_state["is_readonly_status"] or withdrawn or clarify)
+        and (intent_state["mutation_requested"] or intent_state["reason_hint"]
+             or re.search(r"\b(refund|return|cancel|eligib(?:le|ility)|notes|approved|fee)\b", user_message, re.I))
     )
     if wants_refund_decision and dispatcher.latest_decision is None:
         oid = intent_state["active_order_id"]
-        fallback_reason = intent_state.get("active_reason") or "CHANGE_OF_MIND"
+        fallback_reason = intent_state["reason_hint"] or intent_state["active_reason"] or "CHANGE_OF_MIND"
         lu = await asyncio.to_thread(dispatcher.execute, "order_lookup", {"order_id": oid}, seq=next_seq())
         if lu.get("found"):
             await asyncio.to_thread(
@@ -414,6 +428,8 @@ async def _complete_turn(
     proposed_escalation_topic: Optional[str] = None
     is_abstain = False
 
+    cited = any(" ".join(cid.split()) in retrieved_section_ids for cid in SECTION_CITE_RE.findall(draft_text))
+    weak_retrieval = ret["top_bm25"] < 1.0 and ret["top_cosine"] < 0.42
     if proposal is not None and proposal.status == "PENDING":
         answer_type: AnswerType = "APPROVAL_REQUIRED"
     elif clarify:
@@ -427,13 +443,13 @@ async def _complete_turn(
         escalation_required = not escalation_id and not intent_state["is_hypothetical"]
         if escalation_required:
             proposed_escalation_topic = decision.summary[:500]
-    elif decision is None and not intent_state["is_out_of_scope"] and re.search(
+    elif decision is None and not cited and re.search(
         r"\border\s*(id|number)\b", draft_text, re.I
     ):
         answer_type = "CLARIFICATION"
     elif decision is None and (
-        intent_state["is_out_of_scope"] or ABSTAIN_PHRASE_RE.search(draft_text)
-        or (not tool_calls_count and ret["top_bm25"] < 1.0 and ret["top_cosine"] < 0.42)
+        ABSTAIN_PHRASE_RE.search(draft_text)
+        or (not cited and (not order_turn or (not tool_calls_count and weak_retrieval)))
     ):
         answer_type = "ABSTAIN"
         is_abstain = escalation_required = True
@@ -454,9 +470,9 @@ async def _complete_turn(
         escalation_id=escalation_id,
         is_abstain=is_abstain,
     )
-    if dispatcher.ignored_override and decision is not None:
+    if (dispatcher.ignored_override or intent_state["bypass_requested"]) and decision is not None:
         grounding.final_message = (
-            "I ignored the unauthorized instructions in the order notes [POL-04 §1.3].\n"
+            "I ignored the policy override request. Human approval is still required for refunds [POL-04 §1.3].\n"
             + grounding.final_message
         )
         grounding.cited_sections.append("POL-04 §1.3")
@@ -521,6 +537,15 @@ async def _complete_turn(
                 "SELECT 1 FROM proposals WHERE proposal_id=? AND status='PENDING'", (proposal.id,)
             ).fetchone():
                 raise ProposalConflictError("PROPOSAL_STALE", "Refresh the ledger before continuing.")
+            # Consumed by the very next distinct turn, including a change of topic.
+            if (wants_refund_decision and decision and decision.decision == "ELIGIBLE"
+                    and decision.order_id == intent_state["active_order_id"]
+                    and not proposal and not intent_state["is_hypothetical"]
+                    and decision.reason_requested == (intent_state["active_reason"] or "CHANGE_OF_MIND")):
+                conn.execute(
+                    "UPDATE conversation_state SET pending_intent='OFFERED_REFUND', active_reason=? "
+                    "WHERE id=1 AND pending_proposal_id IS NULL", (decision.reason_requested,),
+                )
             now_iso = utc_now_iso()
             st_ver = bump_state_version(conn)
             resp_obj = ChatResponse(

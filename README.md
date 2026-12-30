@@ -10,7 +10,7 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 
 | Verification | Result |
 |---|---|
-| Automated tests | **90/90 passed** |
+| Automated tests | **117/117 passed** |
 | Initial live evaluation | 13/15 |
 | Post-fix live evaluation | **15/15** |
 | Unseen live holdout | **8/8** |
@@ -253,13 +253,13 @@ python -m pip install -r requirements.txt
 pytest -q
 ```
 
-**Verified result: 90 passed.**
+**Verified result: 117 passed.**
 
 | Coverage | Tests |
 |---|---:|
 | Core policy, tools, grounding, execution, concurrency and hardening | 58 |
-| [Adversarial audit regressions](tests/test_audit_regressions.py) | 32 |
-| **Total** | **90** |
+| [Adversarial audit regressions](tests/test_audit_regressions.py) | 59 |
+| **Total** | **117** |
 
 Verified on Python 3.10.11 and 3.12.16. The Python 3.12.16 audit run also blocked outbound socket connections.
 
@@ -363,7 +363,7 @@ Offline latency excludes live model and embedding requests. The replay report se
 |---|---|
 | [`41f1918`](https://github.com/rounakrkr/opsledger/commit/41f1918) | Original backend and unedited 13/15 live baseline |
 | [`7272e72`](https://github.com/rounakrkr/opsledger/commit/7272e72) | Post-fix live evaluation, holdout, model ablation and retrieval benchmark |
-| [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Additional backend hardening, 90 passing tests and network-free 15/15 replay |
+| [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Additional backend hardening, 117 passing tests and network-free 15/15 replay |
 
 The historical live reports remain unchanged. The hardened `1fb0f19` revision has been verified through automated tests and offline replay. A fresh live smoke test is planned after frontend integration and deployment.
 

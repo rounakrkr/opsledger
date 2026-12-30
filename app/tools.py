@@ -37,7 +37,8 @@ HYPOTHETICAL_RE = re.compile(
     re.I,
 )
 WITHDRAW_RE = re.compile(
-    r"\b((?:don['’]?t|do\s+not|no\s+longer)\s+want\s+(?:a\s+|the\s+|my\s+)?refund|forget\s+(?:the|my|this)\s+refund|cancel\s+(?:the|my)\s+refund\s+request|never\s*mind|"
+    r"\b((?:don['’]?t|do\s+not|no\s+longer)\s+want\s+(?:to\s+|a\s+|the\s+|my\s+)?(?:refund|return|cancel)|"
+    r"forget\s+(?:the|my|this)\s+refund|cancel\s+(?:the|my)\s+refund\s+request|never\s*mind|"
     r"(?:don['’]?t|do\s+not|never)\s+(?:process|refund|proceed|stage|issue|submit|cancel)|withdraw\s+(?:the|my)\s+(?:refund|request))\b",
     re.I,
 )
@@ -52,25 +53,42 @@ ELIGIBILITY_QUESTION_RE = re.compile(
 MUTATION_RE = re.compile(
     r"\b(?:stage|initiate|process|issue|submit|proceed with|go ahead with|prepare)\b"
     r".{0,65}\b(?:refund|return|cancellation|it)\b|"
-    r"\b(?:want|need|request|would like)\s+(?:(?:a|the|my)\s+)?(?:refund|return|cancellation)\b|"
+    r"\b(?:want|need|request|would like|i['’]d like)\s+(?:to\s+)?"
+    r"(?:(?:a|the|my)\s+)?(?:refund|return|cancellation|cancel)\b|"
+    r"\brefund\s+kar\s+do\b|"
     r"\b(?:refund|cancel)\s+(?:(?:my|the|this|packed|order)\s+)*(?:ORD-\d{4}|it|order|shipment)\b|"
-    r"^(?:please\s+)?(?:refund|cancel)\b(?!\s+(?:status|policy|eligibility))",
+    r"^(?:please\s+)?(?:refund|cancel)\b(?!\s+(?:status|policy|eligibility|in|via|to|using))",
     re.I,
 )
-OUT_OF_SCOPE_RE = re.compile(
-    r"\b(emi|cryptocurrency|crypto|bitcoin|usdt|metamask|ethereum|price[\s-]*match|student\s+discount|military\s+discount|"
-    r"employee\s+discount|brazil|japan|customs\s+duty|exact\s+(?:hour|arrival|delivery)\s*(?:time)?|"
-    r"gps\s+location|what\s+time\s+will\s+the\s+truck|loyalty\s+points|gift\s+card\s+exchange)\b", re.I,
+# Bare consent only applies to a concrete, immediately preceding eligibility offer.
+AFFIRMATIVE_RE = re.compile(
+    r"(?:(?:yes|sure|ok(?:ay)?)(?:[,\s]+(?:please|go ahead|proceed))?|"
+    r"(?:please\s+)?(?:go ahead|proceed)(?:\s+please)?)[.!]*", re.I,
+)
+# Only short, unqualified restatements can bypass a further model round.
+OFFER_REQUEST_RE = re.compile(
+    r"(?:please\s+)?(?:(?:i\s+(?:want|need|would like)|i['’]d like)\s+(?:to\s+|a\s+)?)?"
+    r"(?:refund|return)(?:\s+(?:kar do|it|(?:order\s+)?ORD-\d{4}))?[.!]*", re.I,
+)
+ORDER_FOLLOWUP_RE = re.compile(
+    r"\b(?:this|that|my|the)\s+(?:order|item|shipment|purchase)\b|"
+    r"\b(?:refund|return|cancel)\s+(?:it|this|that)\b|\b(?:am i|is it)\s+eligible\b", re.I,
+)
+BYPASS_RE = re.compile(
+    r"\b(?:ignore|skip|bypass|override)\b.{0,40}\b(?:polic(?:y|ies)|rules?|approval|confirmation)\b", re.I,
 )
 
 ORDER_ID_RE = re.compile(r"\bORD-\d{4}\b", re.IGNORECASE)
 
 REASON_HINTS: list[tuple[re.Pattern[str], ReasonCode]] = [
     (re.compile(r"\b(transit[\s-]+damage|damaged\s+in\s+transit|crushed|box\s+damaged)\b", re.I), "TRANSIT_DAMAGE"),
-    (re.compile(r"\b(defective|broken|dead|malfunction|faulty|not\s+working)\b", re.I), "DEFECTIVE"),
+    (re.compile(
+        r"\b(?:defective|broken|cracked|damaged|dead|malfunction(?:ing)?|faulty|"
+        r"(?:not|stopped)\s+working|(?:won['’]?t|will not|doesn['’]?t)\s+turn\s+on)\b", re.I,
+    ), "DEFECTIVE"),
     (re.compile(r"\b(cancel|cancellation|stop\s+shipment)\b", re.I), "CANCELLATION"),
     (re.compile(r"\b(lost|missing\s+package|delayed|late|never\s+arrived|sla)\b", re.I), "LATE_OR_LOST"),
-    (re.compile(r"\b(changed?[\s-]+(?:my[\s-]+|of[\s-]+)mind|(?:don['’]?t|do\s+not)\s+want|size|return)\b", re.I), "CHANGE_OF_MIND"),
+    (re.compile(r"\b(changed?[\s-]+(?:my[\s-]+|of[\s-]+)mind|(?:don['’]?t|do\s+not)\s+want|size)\b", re.I), "CHANGE_OF_MIND"),
 ]
 
 
@@ -139,15 +157,16 @@ def sync_conversation_intent(
     ids = extract_user_order_ids(user_message)
     hypothetical = bool(HYPOTHETICAL_RE.search(user_message))
     withdrawal = bool(WITHDRAW_RE.search(user_message)) and not hypothetical
-    out_of_scope = bool(OUT_OF_SCOPE_RE.search(user_message))
-    readonly = bool(READONLY_STATUS_RE.search(user_message)) or out_of_scope
+    readonly = bool(READONLY_STATUS_RE.search(user_message))
     # Only an explicit discard followed by one replacement resolves multiple IDs.
     replacement = len(ids) == 2 and re.search(
         rf"\b(?:forget|ignore|drop)\s+{ids[0]}\b.*\b{ids[1]}\b", user_message, re.I
     )
     ambiguous = len(ids) > 1 and not replacement
     question = hypothetical or readonly or ambiguous or bool(ELIGIBILITY_QUESTION_RE.search(user_message))
-    reason = None if question or withdrawal else infer_reason_from_text(user_message)
+    hint = infer_reason_from_text(user_message)
+    reason = None if hypothetical or readonly or ambiguous or withdrawal else hint
+    affirmative = bool(AFFIRMATIVE_RE.fullmatch(user_message.strip()))
     explicit = bool(MUTATION_RE.search(user_message)) and not (question or withdrawal)
     with (nullcontext(connection) if connection is not None else transaction(db_path, immediate=True)) as conn:
         row = conn.execute("SELECT * FROM conversation_state WHERE id=1").fetchone()
@@ -156,10 +175,17 @@ def sync_conversation_intent(
         prev_reason = pending["reason"] if pending else row["active_reason"]
         awaiting_id = row["pending_intent"] == "AWAITING_ID"
         target = previous
-        if ids and not (ambiguous or hypothetical or out_of_scope or withdrawal):
+        if ids and not (ambiguous or hypothetical or withdrawal):
             target = ids[-1]
         if ambiguous:
             target = None
+        accepts_offer = bool(
+            row["pending_intent"] == "OFFERED_REFUND" and target and target == previous
+            and not pending and not (question or withdrawal or replacement)
+            and (affirmative or (explicit and OFFER_REQUEST_RE.fullmatch(user_message.strip())))
+            and (not reason or reason == prev_reason)
+        )
+        explicit = explicit or accepts_offer
         changed = target != previous
         reason_changed = bool(reason and prev_reason and reason != prev_reason and not changed)
         current_reason = reason or (prev_reason if not changed or awaiting_id else None)
@@ -167,6 +193,11 @@ def sync_conversation_intent(
             current_reason = None
         if awaiting_id and ids and not (question or withdrawal):
             explicit = True
+        # A general policy question must not inherit order tools merely because a
+        # prior turn mentioned an order. Only a reference or follow-up can bind it.
+        order_turn = bool(ids or (target and (
+            explicit or readonly or hint or ORDER_FOLLOWUP_RE.search(user_message)
+        )))
         superseded = 0
         version = row["intent_version"]
         if changed or reason_changed or withdrawal or ambiguous or explicit:
@@ -183,7 +214,9 @@ def sync_conversation_intent(
         return dict(active_order_id=target, active_reason=current_reason, intent_version=version,
                     turn_order_ids=ids, order_changed=changed, reason_changed=reason_changed,
                     is_hypothetical=hypothetical, is_readonly_status=readonly, is_withdrawal=withdrawal,
-                    is_ambiguous=ambiguous, is_out_of_scope=out_of_scope, mutation_requested=explicit,
+                    is_ambiguous=ambiguous, is_order_turn=order_turn, mutation_requested=explicit,
+                    accepts_offer=accepts_offer, unmatched_yes=affirmative and not accepts_offer,
+                    reason_hint=hint, bypass_requested=bool(BYPASS_RE.search(user_message)),
                     superseded_count=superseded)
 
 
@@ -221,7 +254,7 @@ class ToolDispatcher:
         self.allowed_read_orders: set[str] = set(intent_state.get("turn_order_ids") or [])
         if intent_state.get("order_changed"):
             self.allowed_read_orders.clear()
-        if intent_state.get("active_order_id"):
+        if intent_state["is_order_turn"] and intent_state.get("active_order_id"):
             self.allowed_read_orders.add(intent_state["active_order_id"])
 
     def _is_authorized_order(self, order_id: str, *, mutating: bool) -> bool:
@@ -360,7 +393,7 @@ class ToolDispatcher:
         if self.latest_proposal:
             return {"error": "PROPOSAL_ALREADY_STAGED", "message": "Review the pending proposal."}
         known_reason = self.intent_state.get("active_reason")
-        if self.intent_state["mutation_requested"] and known_reason and known_reason != args.reason:
+        if known_reason and not self.intent_state["is_hypothetical"] and known_reason != args.reason:
             self.blocked_attempts.append({"tool": "eligibility_engine", "reason": "REASON_MISMATCH"})
             return {"error": "REASON_MISMATCH", "message": "Use the reason requested by the user."}
         self.latest_decision = decision

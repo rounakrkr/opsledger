@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict, deque
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Any, Optional
 
@@ -17,6 +18,7 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.agent import run_agent_turn
 from app.config import Settings
@@ -150,6 +152,14 @@ def create_app(
     active_llm: LLMClientProtocol = llm_client or OpenAICompatibleLLMClient(cfg, reserve_call=limiter.reserve_call)
 
     app = FastAPI(title="OpsLedger", version="1.0.0")
+    # Only configured ingress peers can supply X-Forwarded-For. Uvicorn walks
+    # right-to-left to the first untrusted address, ignoring spoofed prefixes.
+    trusted = [ip_network(value.strip()) for value in os.getenv("TRUSTED_PROXY_CIDRS", "").split(",")
+               if value.strip()]
+    if any(net.prefixlen == 0 for net in trusted):
+        raise ValueError("TRUSTED_PROXY_CIDRS must name specific proxy networks")
+    if trusted:
+        app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=[str(net) for net in trusted])
     app.state.settings = cfg
     app.state.sandbox = sandbox_mgr
     app.state.retriever = retriever
@@ -166,7 +176,11 @@ def create_app(
         }})
 
     def limit(request: Request, scope: str) -> None:
-        ip = request.client.host if request.client else "unknown"
+        try:
+            addr = ip_address(request.client.host if request.client else "")
+            ip = str(getattr(addr, "ipv4_mapped", None) or addr).split("%", 1)[0]
+        except ValueError:
+            ip = "unknown"  # Never allocate arbitrary buckets for invalid forwarded values.
         limiter.check_and_record(f"{scope}:{ip}")
 
     static_dir = Path(__file__).resolve().parents[1] / "static"
