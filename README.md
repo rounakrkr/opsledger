@@ -11,11 +11,12 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 | Verification | Result |
 |---|---|
 | Automated tests | **164/164 passed** |
-| Initial live evaluation | 13/15 |
-| Post-fix live evaluation | **15/15** |
-| Final post-audit live evaluation | **15/15** |
-| Unseen live holdout | **8/8** |
-| Post-audit offline replay | **15/15, ₹0.00 live spend** |
+| Initial live evaluation | 13/15 (₹2.08 live API spend) |
+| Post-fix live evaluation | **15/15** (₹1.85 live API spend) |
+| Final post-audit live evaluation | **15/15** (₹1.85 live API spend) |
+| Unseen live holdout | **8/8** (₹1.18 live API spend) |
+| Total recorded live API testing spend | **₹33.15** across committed evals & ablations (+ ₹1.98 live 21-turn browser red-team) |
+| Reviewer offline replay mode | **15/15** (₹0.00 key-free replay of recorded cassettes) |
 | Knowledge base | 11 documents, 31 policy sections |
 | Seeded sandbox | 30 orders, 15 accounts |
 
@@ -350,17 +351,19 @@ Assertions inspect structured decisions, monetary values, proposal state and dat
 
 ### 4.1 Live and offline results
 
-| Run | Passed | p50 | p95 | Total live cost |
+| Run | Passed | p50 | p95 | Live API cost |
 |---|---:|---:|---:|---:|
 | [Initial live baseline](evals/results/initial_live_run.json) | 13/15 (86.7%) | 12.56 s | 32.31 s | ₹2.08 |
 | [Post-fix live](evals/results/post_fix_live_run.json) | 15/15 (100%) | 15.21 s | 33.48 s | ₹1.85 |
 | [Final live (post-audit)](evals/results/final_live_run.json) | **15/15 (100%)** | 15.04 s | 37.26 s | ₹1.85 |
 | [Unseen live holdout](evals/results/holdout_live_run.json) | 8/8 (100%) | 10.81 s | 21.85 s | ₹1.18 |
-| [Post-audit offline replay](evals/results/replay_post_audit.json) | 15/15 (100%) | 180.0 ms | 273.2 ms | ₹0.00 |
+| [Ablation Setup A (235B + BM25)](evals/results/ablation_setup_a_235b_bm25.json) | 15/15 (100%) | 12.43 s | 24.39 s | ₹1.87 |
+| [Ablation Setup C (Qwen4-Max + Hybrid)](evals/results/ablation_setup_c_qwen4max_hybrid.json) | 15/15 (100%) | 14.19 s | 26.67 s | ₹24.32 |
+| [Post-audit offline replay](evals/results/replay_post_audit.json) | 15/15 (100%) | 180.0 ms | 273.2 ms | ₹0.00 *(replays recorded cassettes)* |
 
-The final live run used Qwen3-235B with hybrid retrieval at an estimated **$0.00132 per ticket**.
+Across all committed live evaluations and multi-model ablations, verified live LLM API spend totaled **₹33.15** (plus **₹1.98** across a 21-turn live browser red-team session on Render, excluding embedding and ad-hoc exploratory runs). The final Qwen3-235B + hybrid run averaged **$0.00132 per ticket**.
 
-Offline latency excludes live model and embedding requests. The replay report separates historical recorded model costs from current expenditure.
+The default `python -m evals.run` command runs in offline replay mode so reviewers can verify all 15 end-to-end backend cases locally for **₹0.00** without needing API keys. Offline latency excludes live model and embedding requests.
 
 ### 4.2 Evidence provenance
 
