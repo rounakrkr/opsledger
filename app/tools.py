@@ -51,6 +51,14 @@ NEGATED_MUTATION_RE = re.compile(
     r"\b(?:(?:don['’]?t|do\s+not|never)\s+(?:actually\s+)?(?:refund|cancel|return|stage|process|issue|submit)|"
     r"(?:refund|cancel)\s+(?:mat\s+kar(?:o|na)?|nahi\s+chahiye)|nahi\s+chahiye\s+refund)\b", re.I,
 )
+HALT_RE = re.compile(
+    r"\bmat\s+kar(?:o|na)?\b|\bactually,?\s+don['’]?t\b|\bno,?\s+leave\s+it\b|"
+    r"\b(?:don['’]?t|do\s+not)\s+(?:go\s+ahead|do\s+(?:it|that|this))\b|"
+    r"\bdo\s+not\s+want\s+you\s+to\s+(?:refund|cancel)\b", re.I,
+)
+PAST_ACTION_QUESTION_RE = re.compile(
+    r"^\s*(?:did|have|has)\s+(?:you|we)\b[^.!]*\b(?:process|issue|submit|stage|initiate)\w*\b[^.!]*\?\s*$", re.I,
+)
 PENDING_WITHDRAWAL_RE = re.compile(r"\b(?:cancel|stop|reject)\s+(?:it|that)\b", re.I)
 ORDER_CORRECTION_RE = re.compile(r"\b(?:i\s+meant|make\s+it|instead)\b", re.I)
 CHECK_RE = re.compile(r"\b(?:check|verify|look\s+up|tell\s+me|eligib(?:le|ility))\b", re.I)
@@ -208,6 +216,7 @@ def sync_conversation_intent(
     )
     ambiguous = len(ids) > 1 and not replacement
     question = hypothetical or readonly or ambiguous or check_only or bool(ELIGIBILITY_QUESTION_RE.search(user_message))
+    question = question or bool(PAST_ACTION_QUESTION_RE.search(user_message))
     general_policy_q = (not ids) and bool(GENERAL_POLICY_Q_RE.search(user_message)) and not readonly
     hint = None if general_policy_q else infer_reason_from_text(user_message)
     reason = None if (hypothetical or readonly or ambiguous or withdrawal or general_policy_q) else hint
@@ -222,6 +231,8 @@ def sync_conversation_intent(
     contradictory = bool(has_pos_write and has_neg_write)
     if contradictory:
         withdrawal, reason = False, None
+    elif HALT_RE.search(user_message) and not (hypothetical or check_only):
+        withdrawal, reason = True, None
     # Bare assent can accept a one-turn offer, but never replaces or approves a proposal.
     explicit = has_pos_write and not (withdrawal or contradictory)
     with (nullcontext(connection) if connection is not None else transaction(db_path, immediate=True)) as conn:

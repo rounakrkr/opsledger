@@ -10,7 +10,7 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 
 | Verification | Result |
 |---|---|
-| Automated tests | **197/197 passed** |
+| Automated tests | **201/201 passed** |
 | Initial live evaluation | 13/15 (₹2.08 live API spend) |
 | Post-fix live evaluation | **15/15** (₹1.85 live API spend) |
 | Final post-audit live evaluation | **15/15** (₹1.87 live API spend) |
@@ -256,14 +256,14 @@ python -m pip install -r requirements.txt
 pytest -q
 ```
 
-**197 tests passed.**
+**201 tests passed.**
 
 | Coverage | Tests |
 |---|---:|
 | Core policy, tools, grounding, execution, concurrency and hardening | 58 |
 | [Adversarial audit regressions](tests/test_audit_regressions.py) | 75 |
-| [Staging, conversation, grounding, audit-chain and UI regressions](tests/test_redteam.py) | 64 |
-| **Total** | **197** |
+| [Staging, conversation, grounding, audit-chain and UI regressions](tests/test_redteam.py) | 68 |
+| **Total** | **201** |
 
 The full suite ran on Python 3.12.16 and Node.js 24.24.0. Offline replay tests run with outbound provider calls blocked.
 
@@ -373,7 +373,7 @@ Offline replay (`python -m evals.run`) verifies backend logic, tool calls, groun
 | [`7272e72`](https://github.com/rounakrkr/opsledger/commit/7272e72) | Post-fix live evaluation, holdout, model ablation and retrieval benchmark |
 | [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Core hardening, concurrency/fencing fixes and network-free replay |
 | [`b673a6b`](https://github.com/rounakrkr/opsledger/commit/b673a6b) | Upgraded workspace UI, 133 tests and earlier post-audit live run |
-| Latest (`main`) | 197 passing tests, contradictory-intent & ETA guards, SHA-256 tamper-evident trace chain (`/api/audit/verify`), natural seeded notes, 15/15 live run (`final_live_run.json`) and 15/15 offline replay |
+| Latest (`main`) | 201 passing tests, contradictory-intent & negation/ETA guards, SHA-256 tamper-evident trace chain (`/api/audit/verify`), natural seeded notes, 15/15 live run (`final_live_run.json`) and 15/15 offline replay |
 
 The historical `initial_live_run.json` baseline remains strictly unchanged.
 
@@ -412,7 +412,7 @@ The primary suite reached its ceiling on all three setups. These results establi
 
 ### 5.2 Where the latency goes
 
-The [recorded model calls](evals/recordings/) for Setup B contain 42 completion requests across 15 tickets.
+The [recorded model calls](https://github.com/rounakrkr/opsledger/tree/7272e72/evals/recordings) for Setup B contain 42 completion requests across 15 tickets.
 
 | Component | Aggregate time | Share |
 |---|---:|---:|

@@ -399,3 +399,16 @@ def test_audit_hash_chain_verifies_and_detects_tampering(client, tmp_path):
     conn.close()
     assert {"prev_hash", "event_hash"} <= cols
 
+
+@pytest.mark.parametrize("message", [
+    "Refund ORD-1008 mat karo",
+    "Refund ORD-1008. Actually, don't.",
+    "I do not want you to refund ORD-1008",
+    "Did you process the refund for ORD-1008?",
+])
+def test_negated_and_past_action_phrasings_never_stage_proposal(client, message):
+    reply = client.post("/api/chat", json={"message": message}).json()
+    assert reply["proposal"] is None
+    assert client.get("/api/state").json()["proposals"] == []
+
+
