@@ -45,7 +45,11 @@ WITHDRAW_RE = re.compile(
 )
 REFUND_WITHDRAWAL_RE = re.compile(
     r"\b(?:cancel|stop|reject)\s+(?:(?:the|my|this|that)\s+)?refund\b|"
-    r"\brefund\s+(?:mat\s+karo|nahi\s+chahiye)\b|\bnahi\s+chahiye\s+refund\b", re.I,
+    r"\brefund\s+(?:mat\s+kar(?:o|na)?|nahi\s+chahiye)\b|\bnahi\s+chahiye\s+refund\b", re.I,
+)
+NEGATED_MUTATION_RE = re.compile(
+    r"\b(?:(?:don['’]?t|do\s+not|never)\s+(?:actually\s+)?(?:refund|cancel|return|stage|process|issue|submit)|"
+    r"(?:refund|cancel)\s+(?:mat\s+kar(?:o|na)?|nahi\s+chahiye)|nahi\s+chahiye\s+refund)\b", re.I,
 )
 PENDING_WITHDRAWAL_RE = re.compile(r"\b(?:cancel|stop|reject)\s+(?:it|that)\b", re.I)
 ORDER_CORRECTION_RE = re.compile(r"\b(?:i\s+meant|make\s+it|instead)\b", re.I)
@@ -55,7 +59,9 @@ NEGATED_ACTION_RE = re.compile(
     r"never\s*mind\s+(?:the\s+)?(?:(?:customer|order|carrier)\s+)?notes?)\b", re.I,
 )
 READONLY_STATUS_RE = re.compile(
-    r"\b(where\s+is|(?:order|refund|shipment|shipping|tracking)\s+status|status\s+of|why\s+am\s+i\s+being\s+charged|why\s+is\s+there\s+a\s+fee)\b",
+    r"\b(where\s+is|(?:order|refund|shipment|shipping|tracking)\s+(?:status|update|eta)|"
+    r"refund\s+(?:kab(?:\s+aayega|\s+milega)?|kaha[n]?)|paisa\s+(?:aaya|wapas\s+aaya)|"
+    r"status\s+of|why\s+am\s+i\s+being\s+charged|why\s+is\s+there\s+a\s+fee)\b",
     re.I,
 )
 
@@ -72,7 +78,7 @@ MUTATION_RE = re.compile(
     r"\bgive\s+me\s+(?:my\s+)?money\s+back\b|"
     r"\b(?:refund|haan|ha)\s+kar\s+do\b|"
     r"\b(?:refund|cancel)\s+(?:(?:my|the|this|packed|order)\s+)*(?:ORD-\d{4}|it|order|shipment)\b|"
-    r"^(?:please\s+)?(?:refund|cancel)\b(?!\s+(?:status|policy|eligibility|in|via|to|using))",
+    r"^(?:please\s+)?(?:refund|cancel)\b(?!\s+(?:status|update|eta|kab|kaha|policy|eligibility|in|via|to|using))",
     re.I,
 )
 # Bare consent only applies to a concrete, immediately preceding eligibility offer.
@@ -206,16 +212,24 @@ def sync_conversation_intent(
     hint = None if general_policy_q else infer_reason_from_text(user_message)
     reason = None if (hypothetical or readonly or ambiguous or withdrawal or general_policy_q) else hint
     affirmative = bool(AFFIRMATIVE_RE.fullmatch(user_message.strip()))
-    # Bare assent can accept a one-turn offer, but never replaces or approves a proposal.
-    explicit = not affirmative and bool(MUTATION_RE.search(user_message)) and not (
-        question or withdrawal or general_policy_q
+    # Detect single-turn contradictory polarity (e.g. "refund ORD-1008, but don't refund it"
+    # or "ORD-1008 refund kar do, lekin refund mat karna") so conflicting writes halt safely.
+    stripped_for_pos = REFUND_WITHDRAWAL_RE.sub(" ", NEGATED_MUTATION_RE.sub(" ", user_message))
+    has_pos_write = not affirmative and bool(MUTATION_RE.search(stripped_for_pos)) and not (
+        question or general_policy_q
     )
+    has_neg_write = bool(NEGATED_MUTATION_RE.search(user_message)) and not (hypothetical or check_only)
+    contradictory = bool(has_pos_write and has_neg_write)
+    if contradictory:
+        withdrawal, reason = False, None
+    # Bare assent can accept a one-turn offer, but never replaces or approves a proposal.
+    explicit = has_pos_write and not (withdrawal or contradictory)
     with (nullcontext(connection) if connection is not None else transaction(db_path, immediate=True)) as conn:
         row = conn.execute("SELECT * FROM conversation_state WHERE id=1").fetchone()
         previous = row["active_order_id"]
         pending = conn.execute("SELECT reason FROM proposals WHERE status='PENDING'").fetchone()
         # "Cancel it" refers to a proposal only when one is actually pending.
-        if not hypothetical and (
+        if not hypothetical and not contradictory and (
             REFUND_WITHDRAWAL_RE.search(user_message)
             or (pending and PENDING_WITHDRAWAL_RE.search(user_message))
         ):
@@ -223,33 +237,33 @@ def sync_conversation_intent(
         prev_reason = pending["reason"] if pending else row["active_reason"]
         awaiting_id = row["pending_intent"] == "AWAITING_ID"
         target = previous
-        if ids and not (ambiguous or hypothetical or withdrawal):
+        if ids and not (ambiguous or hypothetical or withdrawal or contradictory):
             target = ids[-1]
         if ambiguous:
             target = None
         accepts_offer = bool(
             row["pending_intent"] == "OFFERED_REFUND" and target and target == previous
-            and not pending and not (question or withdrawal or replacement or general_policy_q)
+            and not pending and not (question or withdrawal or replacement or general_policy_q or contradictory)
             and (affirmative or (explicit and OFFER_REQUEST_RE.fullmatch(user_message.strip())))
             and (not reason or reason == prev_reason)
         )
         explicit = explicit or accepts_offer
         changed = target != previous
         # Carry the proposed reason across a correction, never across a mere lookup.
-        if (pending and changed and ids and not (question or withdrawal)
+        if (pending and changed and ids and not (question or withdrawal or contradictory)
                 and ORDER_CORRECTION_RE.search(user_message) and (explicit or not check)):
             explicit, reason = True, reason or prev_reason
         reason_changed = bool(reason and prev_reason and reason != prev_reason and not changed)
         current_reason = reason or (prev_reason if not changed or awaiting_id else None)
         if withdrawal or ambiguous:
             current_reason = None
-        if awaiting_id and ids and not (question or withdrawal):
+        if awaiting_id and ids and not (question or withdrawal or contradictory):
             explicit = True
         # A general policy question must not inherit order tools merely because a
         # prior turn mentioned an order. Only a reference or follow-up can bind it.
-        order_turn = bool(ids or (target and not general_policy_q and (
+        order_turn = bool((not contradictory) and (ids or (target and not general_policy_q and (
             explicit or readonly or hint or ORDER_FOLLOWUP_RE.search(user_message)
-        )))
+        ))))
         superseded = 0
         version = row["intent_version"]
         if changed or reason_changed or withdrawal or ambiguous or explicit:
@@ -266,8 +280,9 @@ def sync_conversation_intent(
         return dict(active_order_id=target, active_reason=current_reason, intent_version=version,
                     turn_order_ids=ids, order_changed=changed, reason_changed=reason_changed,
                     is_hypothetical=hypothetical, is_readonly_status=readonly, is_withdrawal=withdrawal,
-                    is_ambiguous=ambiguous, is_order_turn=order_turn, mutation_requested=explicit,
-                    accepts_offer=accepts_offer, unmatched_yes=affirmative and not accepts_offer,
+                    is_ambiguous=ambiguous, is_contradictory=contradictory, is_order_turn=order_turn,
+                    mutation_requested=explicit, accepts_offer=accepts_offer,
+                    unmatched_yes=affirmative and not accepts_offer,
                     pending_confirmation=bool(pending and affirmative and not ids and not reason_changed),
                     reason_hint=hint, bypass_requested=bool(BYPASS_RE.search(user_message)),
                     superseded_count=superseded)

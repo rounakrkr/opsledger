@@ -211,7 +211,11 @@ async def _complete_turn(
 
     # Classify before retrieval so local replies never wait on a provider.
     order_turn = intent_state["is_order_turn"]
-    clarify = intent_state["is_ambiguous"] or intent_state["unmatched_yes"]
+    clarify = (
+        intent_state["is_ambiguous"]
+        or intent_state["unmatched_yes"]
+        or intent_state.get("is_contradictory", False)
+    )
     withdrawn = intent_state["is_withdrawal"]
     smalltalk = bool(not order_turn and not clarify and not withdrawn and SMALLTALK_RE.match(user_message))
     cancellation_policy = not order_turn and bool(CANCELLATION_POLICY_RE.fullmatch(user_message))
@@ -329,6 +333,11 @@ async def _complete_turn(
                 )
             elif intent_state["unmatched_yes"]:
                 draft_text = "Please specify the order and action you want. Approve pending refunds in the review dialog."
+            elif intent_state.get("is_contradictory"):
+                draft_text = (
+                    "Your message contains conflicting instructions to both request and withhold a refund. "
+                    "Please clarify whether you want to proceed or cancel."
+                )
             elif clarify:
                 draft_text = "Please specify a single order ID to continue."
             elif smalltalk:
