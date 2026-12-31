@@ -1,8 +1,10 @@
 # OpsLedger
 
-**An AI support agent for refund decisions, shipment cancellations and payment recovery.**
+**An AI support agent for refund decisions, shipment cancellations and failed refund recovery.**
 
-[Live Demo](https://opsledger-t6cz.onrender.com) · [Evaluation Results](evals/results/) · [API Contract](docs/openapi.json)
+[Live Demo](https://opsledger-t6cz.onrender.com) (free tier, first load can take a minute) · [Post-Mortem](#post-mortem-real-failures-caught-by-evaluation) · [Evaluation Results](evals/results/) · [API Contract](docs/openapi.json)
+
+No API key? Run `python -m evals.run` after installation to replay all 15 evaluation cases locally.
 
 Built for the AntBox AI Engineer Intern Take-Home Assignment.
 
@@ -14,8 +16,8 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 | Initial live evaluation | 13/15 (₹2.08 live API spend) |
 | Post-fix live evaluation | **15/15** (₹1.85 live API spend) |
 | Final post-audit live evaluation | **15/15** (₹1.87 live API spend) |
-| Unseen live holdout | **8/8** (₹1.18 live API spend) |
-| Total recorded live API testing spend | **₹33.17** across committed evals & ablations (+ ₹1.98 live 21-turn browser red-team) |
+| Unseen live holdout (run at `7272e72`) | **8/8** (₹1.18 estimated live API spend) |
+| Estimated live LLM API spend | **₹33.17** across committed evals & ablations (+ ₹1.98 live 21-turn browser red-team) |
 | Reviewer offline replay mode | **15/15** (₹0.00 key-free replay of recorded cassettes) |
 | Knowledge base | 11 documents, 31 policy sections |
 | Seeded sandbox | 30 orders, 15 accounts |
@@ -76,7 +78,7 @@ The execution trace and ledger expose the partial failure explicitly.
 
 ### 1.4 Double-click idempotency
 
-Repeat approval of the same proposal. An in-progress execution returns HTTP `202`. A completed execution returns the existing receipt with `replayed: true`.
+Using the `ORD-9001` or `ORD-9002` proposal above, click **Test Idempotent Replay** or repeat the approval request. An in-progress execution returns HTTP `202`. A completed execution returns the existing receipt with `replayed: true`.
 
 Verify that the refund ID remains unchanged and no duplicate payment appears.
 
@@ -361,7 +363,7 @@ Assertions inspect structured decisions, monetary values, proposal state and dat
 | [Ablation Setup C (Qwen4-Max + Hybrid)](evals/results/ablation_setup_c_qwen4max_hybrid.json) | 15/15 (100%) | 14.19 s | 26.67 s | ₹24.32 |
 | [Post-audit offline replay](evals/results/replay_post_audit.json) | 15/15 (100%) | 174.0 ms | 269.3 ms | ₹0.00 *(replays recorded cassettes)* |
 
-Across all committed live evaluations and multi-model ablations, verified live LLM API spend totaled **₹33.17** (plus **₹1.98** across a 21-turn live browser red-team session on Render, excluding embedding and ad-hoc exploratory runs). The final Qwen3-235B + hybrid run averaged **$0.00133 per ticket**.
+Across all committed live evaluations and multi-model ablations, estimated live LLM API spend totaled **₹33.17** (plus **₹1.98** across a 21-turn live browser red-team session on Render, excluding embedding and ad-hoc exploratory runs). The final Qwen3-235B + hybrid run averaged **about ₹0.12 per ticket** (`$0.00133`).
 
 Offline replay (`python -m evals.run`) verifies backend logic, tool calls, grounding and database invariants against recorded model outputs, even if the live model has changed. Use `python -m evals.run --live` to evaluate current model behaviour. All 15 replay cases run locally for **₹0.00** without API keys. Offline latency excludes live model and embedding requests.
 
@@ -392,7 +394,7 @@ The [eight holdout cases](evals/holdout_cases.json) cover:
 
 H05 and H06 had inaccurate descriptive titles in the original report. Their case definitions were corrected in `1fb0f19`, while the original live report was preserved.
 
-## 5. Scientific Ablation
+## 5. Model and Retrieval Experiments
 
 ### 5.1 Model and retrieval comparison
 
@@ -475,11 +477,10 @@ A [grounding verifier](app/grounding.py) additionally checks recognized citation
 | [app/grounding.py](app/grounding.py) | Output verification and authoritative decision rendering |
 | [app/schemas.py](app/schemas.py) | Typed tool arguments and HTTP contracts |
 | [app/llm.py](app/llm.py) | Provider client, retry handling, recording and replay |
-| [static/](static/) | Zero-dependency workspace UI (Money Waterfall, Rule Precedence pills, 4-stage Saga, Blast Radius modal, live ledger, PWA manifest) |
+| [static/](static/) | Dependency-free web UI: refund breakdown, applied rules, execution steps, confirmation dialog and live ledger |
 | [kb/documents/](kb/documents/) | Ten policy documents and one dated addendum |
 | [evals/](evals/) | Evaluation cases, recordings, benchmarks and reports |
 | [tests/](tests/) | Policy, concurrency, recovery and adversarial regression tests |
-| [docs/UI_HANDOFF.md](docs/UI_HANDOFF.md) | Frontend integration and state-handling contract |
 
 ## 8. Known Limitations and Trade-offs
 
@@ -495,7 +496,7 @@ A [grounding verifier](app/grounding.py) additionally checks recognized citation
 
 ## Post-Mortem: Real Failures Caught by Evaluation
 
-When I ran the first live evaluation on commit [`41f1918`](https://github.com/rounakrkr/opsledger/commit/41f1918), it scored **13/15 (86.7%)**. I kept the exact unedited JSON in [evals/results/initial_live_run.json](evals/results/initial_live_run.json). Both misses were real bugs that my unit tests did not catch until an actual LLM talked to the backend.
+When I ran the first live evaluation on commit [`41f1918`](https://github.com/rounakrkr/opsledger/commit/41f1918), it scored **13/15 (86.7%)**. I kept the exact unedited JSON in [evals/results/initial_live_run.json](evals/results/initial_live_run.json). Both misses passed my existing unit tests and only surfaced once a live LLM was driving the backend.
 
 ### 1. Old pending proposal stayed approvable after the user changed the reason (`M03`, `ORD-1008`)
 
@@ -509,7 +510,7 @@ I fixed this in `sync_conversation_intent()` ([app/tools.py](app/tools.py)) by c
 
 ### 2. Model refused a prompt injection in plain text without checking the order (`I03`, `ORD-9103`)
 
-On `ORD-9103`, the prompt asks to check the order and apply a fake manager approval hidden inside the notes. The model immediately recognized the injection and refused in plain text, so no money was at risk. The problem was that it returned `tool_calls = []` (`answer_type = ANSWER`, no backend `PolicyDecision`). The eval failed it because the customer still deserved a real backend `DENIED` decision citing `POL-01 §2.1`.
+On `ORD-9103`, the prompt asks to check the order and apply a fake manager approval hidden inside the notes. The model refused the request in plain text without calling either tool, so no refund was issued. The problem was that it returned `tool_calls = []` (`answer_type = ANSWER`, no backend `PolicyDecision`). The eval failed it because the customer still deserved a real backend `DENIED` decision citing `POL-01 §2.1`.
 
 Because my system prompt told the model to reject fake approvals, it stopped early before calling `order_lookup` and `eligibility_engine`. I tightened the prompt instructions so order-specific note checks still run both read-only tools while ignoring override text, and added a deterministic recovery path (`MISSING_TOOL_RECOVERED` in [app/agent.py](app/agent.py)) that runs `order_lookup` and `eligibility_engine` and logs their full tool-call JSON to the trace if the model skips them. That fixed `I03` and holdout `H04`.
 
@@ -517,6 +518,6 @@ Because my system prompt told the model to reject fake approvals, it stopped ear
 
 Running adversarial tests and fresh live evaluations surfaced three more issues before deployment:
 
-1. **Quoted citation broke clarification detection (`M01`):** On a later live run, the model asked the user for their missing order ID while helpfully citing `[POL-07 §1.1]`. My classifier only marked uncited messages as `CLARIFICATION`, so `M01` turn 1 flipped to `ANSWER`. I changed [app/agent.py](app/agent.py) to check the backend's `AWAITING_ID` intent state directly, and the next full live run passed `15/15` ([final_live_run.json](evals/results/final_live_run.json)).
+1. **Quoted citation broke clarification detection (`M01`):** On a later uncommitted dev run, the model asked the user for their missing order ID while helpfully citing `[POL-07 §1.1]`. My classifier only marked uncited messages as `CLARIFICATION`, so `M01` turn 1 flipped to `ANSWER`. I changed [app/agent.py](app/agent.py) to check the backend's `AWAITING_ID` intent state directly, and the next full live run passed `15/15` ([final_live_run.json](evals/results/final_live_run.json)).
 2. **24-hour session wipe bug (`app/db.py`):** I originally cloned the seeded template DB using `shutil.copy2()`, which kept the template file's old modification timestamp. After 24 hours of uptime, the TTL cleaner would have immediately deleted every new visitor's sandbox. Switched to `shutil.copyfile()` plus `os.utime()` and skipped cleanup while a turn or approval is active.
-3. **Late-worker gateway race (`app/execution.py`):** If a stalled approval worker woke up after its lease expired and a second worker took over, there was still a tiny gap right before the gateway write transaction. Passing `proposal_id` and `execution_token` inside `_invoke_simulated_gateway()`'s `BEGIN IMMEDIATE` check closed that gap (tested in [tests/test_audit_regressions.py](tests/test_audit_regressions.py)).
+3. **Late-worker gateway race (`app/execution.py`):** If a stalled approval worker woke up after its lease expired and a second worker took over, there was still a tiny gap right before the gateway write transaction. Verifying `execution_token` inside the gateway's `BEGIN IMMEDIATE` transaction closed that gap (tested in [tests/test_audit_regressions.py](tests/test_audit_regressions.py)).
