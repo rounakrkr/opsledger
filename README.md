@@ -265,7 +265,7 @@ pytest -q
 | [Staging, conversation, grounding, audit-chain and UI regressions](tests/test_redteam.py) | 68 |
 | **Total** | **201** |
 
-The full suite ran on Python 3.12.16 and Node.js 24.24.0. Offline replay tests run with outbound provider calls blocked.
+Verified on Python 3.10.11 (matching Render runtime) and Node.js 24.x. Offline replay tests run with outbound provider calls blocked.
 
 ### Run the evaluation suite without an API key
 
@@ -475,6 +475,7 @@ A [grounding verifier](app/grounding.py) additionally checks recognized citation
 | [app/grounding.py](app/grounding.py) | Output verification and authoritative decision rendering |
 | [app/schemas.py](app/schemas.py) | Typed tool arguments and HTTP contracts |
 | [app/llm.py](app/llm.py) | Provider client, retry handling, recording and replay |
+| [static/](static/) | Zero-dependency workspace UI (Money Waterfall, Rule Precedence pills, 4-stage Saga, Blast Radius modal, live ledger, PWA manifest) |
 | [kb/documents/](kb/documents/) | Ten policy documents and one dated addendum |
 | [evals/](evals/) | Evaluation cases, recordings, benchmarks and reports |
 | [tests/](tests/) | Policy, concurrency, recovery and adversarial regression tests |
@@ -489,6 +490,7 @@ A [grounding verifier](app/grounding.py) additionally checks recognized citation
 - **Limited grounding coverage.** Numeric and citation checks cannot establish the semantic correctness of every natural-language claim.
 - **Intent recognition.** Explicit mutation guards use deterministic language patterns. Unusual phrasing can require clarification or a more explicit request.
 - **Small evaluation datasets.** The 15 primary cases, eight holdout cases and 15 retrieval queries provide regression evidence. Broader reliability requires larger datasets and repeated live runs.
+- **Tamper-evident (not tamper-proof) audit chain.** The SHA-256 chain on `events` detects in-place row edits and middle-row deletions within a session sandbox; without an external trusted anchor or keyed HMAC, tail truncation or full DB replacement would require external log shipping in production.
 - **Estimated costs.** Reported monetary costs use recorded token usage and configured model pricing. They exclude infrastructure costs and separate embedding charges.
 
 ## Post-Mortem: Real Failures Caught by Evaluation
