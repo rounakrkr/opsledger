@@ -297,9 +297,9 @@ function renderLedger(){
   if(sort==='amount')rows.sort((a,b)=>(value(b)||0)-(value(a)||0));
   else if(sort==='id')rows.sort((a,b)=>(a.order_id||'').localeCompare(b.order_id||''));
   else rows.sort((a,b)=>(b.order_date||b.created_at||'').localeCompare(a.order_date||a.created_at||'')*(sort==='old'?-1:1));
-  const list=$('records'), h=list.clientHeight-(isOrders?34:0);
-  const size=Math.max(3,Math.floor(h/(isOrders?59:74)));
-  list.style.setProperty('--rh',Math.min(78,Math.max(58,Math.floor(h/size)))+'px');
+  const list=$('records');
+  const size=isOrders?15:10;
+  list.style.setProperty('--rh','64px');
   pages=Math.max(1,Math.ceil(rows.length/size));page=Math.min(Math.max(page,0),pages-1);
   const start=page*size;
   list.replaceChildren();
@@ -873,6 +873,7 @@ async function onVisible(){
 }
 document.addEventListener('visibilitychange',onVisible);
 window.addEventListener('pageshow',e=>{if(e.persisted)onVisible();});
+if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&typeof location!=='undefined'&&location.protocol==='https:')navigator.serviceWorker.register('/sw.js').catch(()=>{});
 boot();
 
 // Procedural filament artwork. Sleep when the conversation covers it.

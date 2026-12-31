@@ -218,6 +218,17 @@ def create_app(
         _set_cookie(request, response, new_sid)
         return new_sid, db_path
 
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker():
+        sw = static_dir / "sw.js"
+        if not sw.exists():
+            raise HTTPException(status_code=404, detail="Service worker not found")
+        return FileResponse(
+            str(sw),
+            media_type="application/javascript",
+            headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+        )
+
     @app.get("/", response_model=IndexResponse, responses=None)
     def index():
         idx = static_dir / "index.html"
