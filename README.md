@@ -10,7 +10,7 @@ OpsLedger retrieves policy documents, inspects order records, resolves conflicti
 
 | Verification | Result |
 |---|---|
-| Automated tests | **190/190 passed** |
+| Automated tests | **197/197 passed** |
 | Initial live evaluation | 13/15 (₹2.08 live API spend) |
 | Post-fix live evaluation | **15/15** (₹1.85 live API spend) |
 | Final post-audit live evaluation | **15/15** (₹1.87 live API spend) |
@@ -256,14 +256,14 @@ python -m pip install -r requirements.txt
 pytest -q
 ```
 
-**190 tests passed.**
+**197 tests passed.**
 
 | Coverage | Tests |
 |---|---:|
 | Core policy, tools, grounding, execution, concurrency and hardening | 58 |
 | [Adversarial audit regressions](tests/test_audit_regressions.py) | 75 |
-| [Staging, conversation, grounding and UI regressions](tests/test_redteam.py) | 57 |
-| **Total** | **190** |
+| [Staging, conversation, grounding, audit-chain and UI regressions](tests/test_redteam.py) | 64 |
+| **Total** | **197** |
 
 The full suite ran on Python 3.12.16 and Node.js 24.24.0. Offline replay tests run with outbound provider calls blocked.
 
@@ -373,7 +373,7 @@ Offline replay (`python -m evals.run`) verifies backend logic, tool calls, groun
 | [`7272e72`](https://github.com/rounakrkr/opsledger/commit/7272e72) | Post-fix live evaluation, holdout, model ablation and retrieval benchmark |
 | [`1fb0f19`](https://github.com/rounakrkr/opsledger/commit/1fb0f19) | Core hardening, concurrency/fencing fixes and network-free replay |
 | [`b673a6b`](https://github.com/rounakrkr/opsledger/commit/b673a6b) | Upgraded workspace UI, 133 tests and earlier post-audit live run |
-| Latest (`main`) | 190 passing tests, natural seeded notes, intent/grounding fixes, fresh 15/15 live run (`final_live_run.json`) and refreshed 15/15 offline replay cassettes |
+| Latest (`main`) | 197 passing tests, contradictory-intent & ETA guards, SHA-256 tamper-evident trace chain (`/api/audit/verify`), natural seeded notes, 15/15 live run (`final_live_run.json`) and 15/15 offline replay |
 
 The historical `initial_live_run.json` baseline remains strictly unchanged.
 
@@ -454,6 +454,7 @@ Hybrid retrieval improved section ranking on these queries. The end-to-end evalu
 | Index consistency | Validate section IDs and content hashes against the embedding manifest at startup. Fall back to BM25 when hybrid retrieval is unavailable. | [Manifest](kb/manifest.json) |
 | Model and retrieval ablation | Three configurations evaluated against a shared case suite, plus a separate retrieval benchmark | [Evaluation reports](evals/results/) |
 | Dual-phase execution traces | Separate chat and approval trace IDs with retrieved excerpts, tool arguments, outcomes, retry timings and grounding verdicts | [API contract](docs/openapi.json) |
+| Tamper-evident audit chain | Full-column SHA-256 hash chaining (`event_id`, metadata, details, timestamps) across session trace events with `GET /api/audit/verify` (detects in-place edits and middle-row deletions within the sandbox) | [SQLite chain](app/db.py) |
 | Live telemetry | Session-level p50/p95 latency, token usage and estimated model costs | [FastAPI service](app/main.py) |
 | Transaction recovery | Bounded retries, execution leases, fencing, lost-acknowledgement reconciliation and durable partial-failure escalation | [Execution tests](tests/test_execution.py) |
 

@@ -22,7 +22,7 @@ from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from app.agent import run_agent_turn
 from app.config import Settings
-from app.db import SandboxManager, open_connection, transaction
+from app.db import SandboxManager, open_connection, transaction, verify_event_chain
 from app.execution import (
     ProposalConflictError,
     approve_proposal,
@@ -33,7 +33,7 @@ from app.execution import (
 from app.llm import LLMClientProtocol, OpenAICompatibleLLMClient
 from app.retrieval import PolicyRetriever
 from app.schemas import (
-    ApiError, ApprovalResponse, ChatRequest, ChatResponse, EscalateRequest,
+    ApiError, ApprovalResponse, AuditVerifyResponse, ChatRequest, ChatResponse, EscalateRequest,
     EscalationResponse, HealthResponse, IndexResponse, MetricsResponse, PresetScenario,
     ProposalSummary, ResetResponse, SessionResponse, StateResponse, TraceResponse,
 )
@@ -388,6 +388,12 @@ def create_app(
             order_id=oid, trace_id=trace_id,
         )
         return {**ticket, "trace_id": trace_id}
+
+    @app.get("/api/audit/verify", response_model=AuditVerifyResponse, responses=ERRORS)
+    def verify_audit_trail(request: Request, response: Response) -> dict[str, Any]:
+        """Verify full-column SHA-256 hash chain integrity across all session trace events."""
+        _, db_path = _resolve_session_db(request, response, allow_create=False)
+        return verify_event_chain(db_path)
 
     @app.get("/api/traces/{trace_id}", response_model=TraceResponse, responses=ERRORS)
     def get_trace(trace_id: str, request: Request, response: Response) -> dict[str, Any]:

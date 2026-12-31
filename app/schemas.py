@@ -376,6 +376,13 @@ class TraceResponse(BaseModel):
     events: list[TraceEvent]
 
 
+class AuditVerifyResponse(BaseModel):
+    valid: bool
+    checked: int
+    head_hash: str
+    failure_event_id: Optional[int] = None
+
+
 class MetricsResponse(BaseModel):
     tickets: int = Field(description="Completed chat turns in this sandbox")
     p50_latency_ms: float

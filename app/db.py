@@ -183,7 +183,9 @@ CREATE TABLE IF NOT EXISTS events (
     elapsed_ms INTEGER NOT NULL DEFAULT 0,
     duration_ms INTEGER NOT NULL DEFAULT 0,
     details_json TEXT NOT NULL DEFAULT '{}',
-    created_at TEXT NOT NULL
+    created_at TEXT NOT NULL,
+    prev_hash TEXT NOT NULL DEFAULT '',
+    event_hash TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS metrics_log (
@@ -267,6 +269,11 @@ def init_schema(db_path: Path) -> None:
     conn = open_connection(db_path)
     try:
         conn.executescript(SCHEMA_SQL)
+        cols = {r["name"] for r in conn.execute("PRAGMA table_info(events)").fetchall()}
+        if "prev_hash" not in cols:
+            conn.execute("ALTER TABLE events ADD COLUMN prev_hash TEXT NOT NULL DEFAULT ''")
+        if "event_hash" not in cols:
+            conn.execute("ALTER TABLE events ADD COLUMN event_hash TEXT NOT NULL DEFAULT ''")
         now = utc_now_iso()
         conn.execute(
             """
@@ -282,6 +289,48 @@ def init_schema(db_path: Path) -> None:
         conn.close()
 
 
+GENESIS_HASH = "0" * 64
+
+
+def _compute_event_hash(
+    prev_hash: str,
+    *,
+    event_id: int,
+    trace_id: str,
+    sequence: int,
+    event_type: str,
+    component: str,
+    status: str,
+    attempt: int,
+    elapsed_ms: int,
+    duration_ms: int,
+    details_json: str,
+    created_at: str,
+) -> str:
+    """Compute canonical SHA-256 hash covering every persisted column including event_id."""
+    import hashlib
+
+    canonical = json.dumps(
+        {
+            "event_id": event_id,
+            "trace_id": trace_id,
+            "sequence": sequence,
+            "event_type": event_type,
+            "component": component,
+            "status": status,
+            "attempt": attempt,
+            "elapsed_ms": elapsed_ms,
+            "duration_ms": duration_ms,
+            "details_json": details_json,
+            "created_at": created_at,
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    return hashlib.sha256(f"{prev_hash}\n{canonical}".encode("utf-8")).hexdigest()
+
+
 def append_event(
     conn: sqlite3.Connection,
     *,
@@ -295,14 +344,37 @@ def append_event(
     duration_ms: int = 0,
     details: Optional[dict[str, Any]] = None,
 ) -> None:
+    details_json = json.dumps(details or {}, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    created_at = utc_now_iso()
+    prev_row = conn.execute(
+        "SELECT event_id, event_hash FROM events ORDER BY event_id DESC LIMIT 1"
+    ).fetchone()
+    next_id = (int(prev_row["event_id"]) + 1) if prev_row else 1
+    prev_hash = prev_row["event_hash"] if (prev_row and prev_row["event_hash"]) else GENESIS_HASH
+    event_hash = _compute_event_hash(
+        prev_hash,
+        event_id=next_id,
+        trace_id=trace_id,
+        sequence=sequence,
+        event_type=event_type,
+        component=component,
+        status=status,
+        attempt=attempt,
+        elapsed_ms=elapsed_ms,
+        duration_ms=duration_ms,
+        details_json=details_json,
+        created_at=created_at,
+    )
     conn.execute(
         """
         INSERT INTO events (
-            trace_id, sequence, event_type, component, status,
-            attempt, elapsed_ms, duration_ms, details_json, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            event_id, trace_id, sequence, event_type, component, status,
+            attempt, elapsed_ms, duration_ms, details_json, created_at,
+            prev_hash, event_hash
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
+            next_id,
             trace_id,
             sequence,
             event_type,
@@ -311,10 +383,59 @@ def append_event(
             attempt,
             elapsed_ms,
             duration_ms,
-            json.dumps(details or {}, ensure_ascii=False),
-            utc_now_iso(),
+            details_json,
+            created_at,
+            prev_hash,
+            event_hash,
         ),
     )
+
+
+def verify_event_chain(db_path: Path) -> dict[str, Any]:
+    """Verify full-column SHA-256 chain integrity across all persisted trace events."""
+    conn = open_connection(db_path)
+    try:
+        rows = conn.execute(
+            """
+            SELECT event_id, trace_id, sequence, event_type, component, status,
+                   attempt, elapsed_ms, duration_ms, details_json, created_at,
+                   prev_hash, event_hash
+            FROM events ORDER BY event_id ASC
+            """
+        ).fetchall()
+    finally:
+        conn.close()
+    expected_prev = GENESIS_HASH
+    for idx, row in enumerate(rows, start=1):
+        eid = int(row["event_id"])
+        expected_hash = _compute_event_hash(
+            expected_prev,
+            event_id=eid,
+            trace_id=row["trace_id"],
+            sequence=int(row["sequence"]),
+            event_type=row["event_type"],
+            component=row["component"],
+            status=row["status"],
+            attempt=int(row["attempt"]),
+            elapsed_ms=int(row["elapsed_ms"]),
+            duration_ms=int(row["duration_ms"]),
+            details_json=row["details_json"],
+            created_at=row["created_at"],
+        )
+        if row["prev_hash"] != expected_prev or row["event_hash"] != expected_hash:
+            return {
+                "valid": False,
+                "checked": idx,
+                "head_hash": expected_prev,
+                "failure_event_id": eid,
+            }
+        expected_prev = row["event_hash"]
+    return {
+        "valid": True,
+        "checked": len(rows),
+        "head_hash": expected_prev,
+        "failure_event_id": None,
+    }
 
 
 def bump_state_version(conn: sqlite3.Connection) -> int:

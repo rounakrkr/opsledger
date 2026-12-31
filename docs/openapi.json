@@ -26,7 +26,7 @@
     "/health": {
       "get": {
         "summary": "Health",
-        "description": "Lightweight Render health check — zero LLM calls, zero session creation.",
+        "description": "Lightweight Render health check \u2014 zero LLM calls, zero session creation.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -733,6 +733,85 @@
         }
       }
     },
+    "/api/audit/verify": {
+      "get": {
+        "summary": "Verify Audit Trail",
+        "description": "Verify full-column SHA-256 hash chain integrity across all session trace events.",
+        "operationId": "verify_audit_trail_api_audit_verify_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditVerifyResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Session or confirmation required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Stale intent, conflicting request or terminal proposal",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "Sandbox expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit or daily provider budget reached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Temporary provider or database failure",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/traces/{trace_id}": {
       "get": {
         "summary": "Get Trace",
@@ -1155,6 +1234,40 @@
           "state_version"
         ],
         "title": "ApprovalResponse"
+      },
+      "AuditVerifyResponse": {
+        "properties": {
+          "valid": {
+            "type": "boolean",
+            "title": "Valid"
+          },
+          "checked": {
+            "type": "integer",
+            "title": "Checked"
+          },
+          "head_hash": {
+            "type": "string",
+            "title": "Head Hash"
+          },
+          "failure_event_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Event Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "valid",
+          "checked",
+          "head_hash"
+        ],
+        "title": "AuditVerifyResponse"
       },
       "ChatRequest": {
         "properties": {

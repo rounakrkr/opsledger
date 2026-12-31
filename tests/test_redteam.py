@@ -314,3 +314,88 @@ def test_supported_written_amounts_match_numeric_evidence():
         evidence_texts=["10% fee, net ₹9,000.00."], user_message="Refund?",
     )
     assert result.passed
+
+
+@pytest.mark.parametrize("message", [
+    "ORD-1008 refund kar do, lekin refund mat karna",
+    "Refund ORD-1008 for change of mind, but don't actually refund it",
+    "Refund ORD-1008, never refund it",
+])
+def test_contradictory_intent_clarifies_and_preserves_pending(client, message):
+    staged = client.post("/api/chat", json={"message": "Stage a change-of-mind refund for ORD-1008."}).json()
+    pid = staged["proposal"]["id"]
+    before = client.get("/api/state").json()["conversation_state"]
+
+    reply = client.post("/api/chat", json={"message": message}).json()
+    assert reply["answer_type"] == "CLARIFICATION"
+    assert reply["proposal"] is None
+    after_state = client.get("/api/state").json()
+    assert after_state["conversation_state"]["pending_proposal_id"] == pid
+    assert after_state["conversation_state"]["intent_version"] == before["intent_version"]
+    assert [p["status"] for p in after_state["proposals"]] == ["PENDING"]
+
+
+@pytest.mark.parametrize("query", [
+    "Refund kab aayega for ORD-1008?",
+    "Refund update for ORD-1008?",
+    "Refund ETA for ORD-1008?",
+])
+def test_refund_eta_and_update_queries_are_readonly_and_preserve_pending(client, query):
+    staged = client.post("/api/chat", json={"message": "Stage a change-of-mind refund for ORD-1008."}).json()
+    pid = staged["proposal"]["id"]
+    before_ver = client.get("/api/state").json()["conversation_state"]["intent_version"]
+
+    reply = client.post("/api/chat", json={"message": query}).json()
+    assert reply["proposal"] is None
+    after_state = client.get("/api/state").json()
+    assert after_state["conversation_state"]["pending_proposal_id"] == pid
+    assert after_state["conversation_state"]["intent_version"] == before_ver
+    assert [p["status"] for p in after_state["proposals"]] == ["PENDING"]
+
+
+def test_audit_hash_chain_verifies_and_detects_tampering(client, tmp_path):
+    from app.db import init_schema, open_connection, verify_event_chain
+
+    # Normal multi-turn + approval flow produces valid chain
+    staged = client.post("/api/chat", json={"message": "Stage a change-of-mind refund for ORD-1008."}).json()
+    pid = staged["proposal"]["id"]
+    client.post(f"/api/proposals/{pid}/approve")
+    ok = client.get("/api/audit/verify").json()
+    assert ok["valid"] is True and ok["checked"] >= 4 and ok["failure_event_id"] is None
+
+    # Column modification detection
+    db_path = client.app.state.sandbox.get_session_db(client.cookies["opsledger_sid"])
+    with transaction(db_path, immediate=True) as conn:
+        first_id = conn.execute("SELECT event_id FROM events ORDER BY event_id ASC LIMIT 1").fetchone()[0]
+        conn.execute("UPDATE events SET status = 'TAMPERED' WHERE event_id = ?", (first_id,))
+    bad = client.get("/api/audit/verify").json()
+    assert bad["valid"] is False and bad["failure_event_id"] == first_id
+
+    # Middle-row deletion detection on a fresh session
+    client.post("/api/reset")
+    client.post("/api/chat", json={"message": "Stage a change-of-mind refund for ORD-1008."})
+    db2 = client.app.state.sandbox.get_session_db(client.cookies["opsledger_sid"])
+    assert verify_event_chain(db2)["valid"] is True
+    with transaction(db2, immediate=True) as conn:
+        ids = [r[0] for r in conn.execute("SELECT event_id FROM events ORDER BY event_id ASC").fetchall()]
+        assert len(ids) >= 3
+        conn.execute("DELETE FROM events WHERE event_id = ?", (ids[1],))
+    deleted = client.get("/api/audit/verify").json()
+    assert deleted["valid"] is False and deleted["failure_event_id"] == ids[2]
+
+    # Legacy DB without hash columns migrates cleanly via init_schema
+    legacy = tmp_path / "legacy.db"
+    conn = open_connection(legacy)
+    conn.execute(
+        "CREATE TABLE events (event_id INTEGER PRIMARY KEY AUTOINCREMENT, trace_id TEXT NOT NULL, "
+        "sequence INTEGER NOT NULL, event_type TEXT NOT NULL, component TEXT NOT NULL, status TEXT NOT NULL, "
+        "attempt INTEGER NOT NULL DEFAULT 0, elapsed_ms INTEGER NOT NULL DEFAULT 0, duration_ms INTEGER NOT NULL DEFAULT 0, "
+        "details_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)"
+    )
+    conn.close()
+    init_schema(legacy)
+    conn = open_connection(legacy)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(events)").fetchall()}
+    conn.close()
+    assert {"prev_hash", "event_hash"} <= cols
+
